@@ -28,14 +28,13 @@ bool assigned(unsigned phase, unsigned core, unsigned root, unsigned token, unsi
         return rank / PES == head;
     case O_PROJECT:
         return owns_output_rows(rank);
+    case DOWN_PROJECT:
+        return owns_down_rows(rank);
     case ATTENTION:
         return rank == head * PES;
-    case DISTRIBUTE_O:
-    case REDUCE_DOWN:
     case GREEDY:
         return core == root;
     case FFN:
-    case DOWN_PROJECT:
     case VOCAB:
     case LOCAL_BEST:
         return true;
@@ -92,7 +91,7 @@ extern "C" void aicpu_orchestration_entry(const ChipTaskArgs &a) {
     unsigned predecessor_count = 0;
     for (int64_t layer = start_layer; layer < end_layer; ++layer) {
         const int64_t begin = layer == start_layer ? first : QKV;
-        const int64_t end = layer == end_layer - 1 ? stop : REDUCE_DOWN + 1;
+        const int64_t end = layer == end_layer - 1 ? stop : DOWN_PROJECT + 1;
         for (int64_t phase = begin; phase < end; ++phase) {
             std::array<TaskId, KV_HEADS> submitted{};
             if (phase == QKV || phase == ATTENTION) {

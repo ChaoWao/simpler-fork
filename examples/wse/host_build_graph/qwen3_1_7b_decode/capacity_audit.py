@@ -328,7 +328,7 @@ def calendars(run, cores, layout, hw, reserve):
     }
 
 
-def kernel_sync(run, capacity):
+def kernel_sync(run, capacity, archive_pull=False):
     counts = Counter()
     slots = defaultdict(list)
     per_layer = Counter()
@@ -347,10 +347,10 @@ def kernel_sync(run, capacity):
             layer_role, owner = divmod(core_group, core_count)
             role = layer_role % roles
             clears_finished_phase = (
-                roles == 11
+                roles >= 11
                 and write
                 and value == 0
-                and ((stage == 3 and role in (0, 3)) or (stage == 4 and role == 10))
+                and ((stage == 3 and role in (0, 3)) or (stage == 4 and role == 10) or (stage == 7 and role == 12))
             )
             require(
                 layer_role // roles == layer and (owner == core or clears_finished_phase),
@@ -364,12 +364,20 @@ def kernel_sync(run, capacity):
             counts["publish" if write and value else "clear" if write else "successful_acquire"] += 1
     require(set(per_layer) == set(range(layer_count)), "Missing kernel sync layer")
     for offset, events in slots.items():
+        layer_role, owner = divmod(offset // (width * pe_count), core_count)
         publish = [a for a, _, _, write, val in events if write and val]
         clear = [a for a, _, _, write, val in events if write and not val]
         reads = [(end, pe) for _, end, pe, write, _ in events if not write]
         require(len(publish) == len(clear) == 1, f"Invalid ready/clear lifetime at +{offset:#x}")
-        require(len(reads) == pe_count and len({pe for _, pe in reads}) == pe_count, "Missing or duplicated consumer")
-        require(all(publish[0] <= end <= clear[0] for end, _ in reads), "Kernel word reused before all consumers")
+        readers = {(owner + layer_role // roles) % pe_count} if layer_role % roles == 11 else set(range(pe_count))
+        require(len(reads) == len(readers) and {pe for _, pe in reads} == readers, "Missing or duplicated consumer")
+        if archive_pull and layer_role % roles == 12:
+            require(
+                clear[0] <= publish[0] <= min(end for end, _ in reads),
+                "The down-input word must reset before its next publication",
+            )
+        else:
+            require(all(publish[0] <= end <= clear[0] for end, _ in reads), "Kernel word reused before all consumers")
     return {
         "range": [0, capacity],
         "observed_distinct_words": len(slots),
@@ -402,7 +410,7 @@ def audit(run, model, reference, spec):
     )
     require(kv["axes"] == ["layer", "head", "key_or_value", "time", "dim"], "Global KV layout")
     calendar = calendars(run, cores, layout, hw, reserve)
-    sync = kernel_sync(run, abi["sync_bytes"])
+    sync = kernel_sync(run, abi["sync_bytes"], manifest.get("hidden_input") == "compact_archive_pull")
     require(sync["range"][1] <= hw["kernel_sync_sram_bytes"], "Application and calendar sync overlap")
     return {
         "passed": True,

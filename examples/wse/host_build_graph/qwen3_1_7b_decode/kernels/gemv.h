@@ -63,31 +63,37 @@ inline void update(
     else TMATMUL_ACC(acc, acc, left, right);
 }
 
-// The independent BF16 CPU reference writes the K=2048 projection accumulator
-// back to BF16 at each 296-element boundary. Distributed partials stay FP32
-// until all ranks contributing to their original global K block have joined.
+// Each K block accumulates in FP32 before BF16 writeback. Column boundaries
+// keep the accumulation order of a projection split across input shards.
 template <typename Round>
 inline void project(
-    const BF16 *weights, const BF16 *x, unsigned leading, unsigned k, unsigned first, Scratch::Panel (&stage)[2],
-    float *result, bool full_k, Round round
+    const BF16 *weights, const BF16 *x, unsigned k, unsigned first, Scratch::Panel (&stage)[2], float *result,
+    unsigned step, Round round, const unsigned *column_boundaries = nullptr
 ) {
     Acc acc;
     pto::TASSIGN(acc, 0);
     unsigned index = 0;
-    const unsigned step = full_k ? 296 : k;
+    unsigned next_boundary = 1;
     float prior[32]{};
     for (unsigned begin = 0; begin < k; begin += step) {
         const unsigned end = std::min(k, begin + step);
-        for (unsigned offset = begin; offset < end; offset += 128, ++index)
-            update(
-                stage[index % 2], weights + first * leading + offset, x + offset, leading, std::min(128u, end - offset),
-                index, offset == begin, acc
-            );
-        if (full_k)
-            for (unsigned n = 0; n < 32; ++n) {
-                prior[n] = round(prior[n] + acc.GetElement(n, 0));
-                acc.SetElement(n, 0, prior[n]);
-            }
+        float sum[32]{};
+        for (unsigned first_column = begin; first_column < end;) {
+            const unsigned last_column = column_boundaries ? std::min(end, column_boundaries[next_boundary]) : end;
+            for (unsigned offset = first_column; offset < last_column; offset += 128, ++index)
+                update(
+                    stage[index % 2], weights + first * k + offset, x + offset, k, std::min(128u, last_column - offset),
+                    index, offset == first_column, acc
+                );
+            for (unsigned n = 0; n < 32; ++n)
+                sum[n] += acc.GetElement(n, 0);
+            if (column_boundaries && last_column == column_boundaries[next_boundary]) ++next_boundary;
+            first_column = last_column;
+        }
+        for (unsigned n = 0; n < 32; ++n) {
+            prior[n] = round(prior[n] + sum[n]);
+            acc.SetElement(n, 0, prior[n]);
+        }
     }
     pto::GlobalTensor<float, pto::Shape<1, 1, 1, 32, 1>, pto::Stride<32, 32, 32, 1, 1>> dst(result);
     pto::TSTORE(dst, acc);

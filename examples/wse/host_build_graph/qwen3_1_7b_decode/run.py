@@ -27,6 +27,7 @@ from simpler.worker import Worker
 from simpler_setup.kernel_compiler import KernelCompiler
 
 from .deployment import (
+    ARCHIVE_BYTES_PER_BLOCK,
     CONTEXT,
     CORES,
     HEAD,
@@ -37,13 +38,15 @@ from .deployment import (
     PHASES,
     SCRATCH_BYTES,
     SCRATCH_OFFSET,
+    SYNC_ROLES,
     VOCAB,
     Scratch,
+    hidden_archive_core,
     root_core,
     upload_weights,
 )
 
-SYNC_BYTES = LAYERS * 11 * CORES * 4 * 4
+SYNC_BYTES = LAYERS * SYNC_ROLES * CORES * 4 * 4
 KERNELS = Path(__file__).resolve().parent / "kernels"
 
 
@@ -86,12 +89,35 @@ def scratch_data(worker, address, name, dtype, count):
     return copy_at(worker, address + SCRATCH_OFFSET + getattr(Scratch, name).offset, dtype, count)
 
 
+def read_hidden_archive(worker, root, layer):
+    blocks = HIDDEN // 32
+    packet_size = ARCHIVE_BYTES_PER_BLOCK * blocks
+    offset = SCRATCH_OFFSET + Scratch.hidden_archive.offset + layer * packet_size
+    compact = bytes(copy_at(worker, root + offset, torch.uint8, packet_size).tolist())
+    data = bytearray(HIDDEN * 2)
+    for block in range(blocks):
+        start = block * ARCHIVE_BYTES_PER_BLOCK
+        packet = compact[start : start + ARCHIVE_BYTES_PER_BLOCK]
+        if packet[0] == 255:
+            fallback = SCRATCH_OFFSET + Scratch.hidden_fallback.offset + layer * HIDDEN * 2 + block * 64
+            data[block * 64 : (block + 1) * 64] = bytes(copy_at(worker, root + fallback, torch.uint8, 64).tolist())
+            continue
+        low = packet[0]
+        for j in range(32):
+            sign_fraction = packet[1 + j]
+            delta = (packet[33 + j // 2] >> (4 * (j % 2))) & 15
+            exponent = 0 if delta == 0 else low + delta - 1
+            value = ((sign_fraction & 128) << 8) | (exponent << 7) | (sign_fraction & 127)
+            struct.pack_into("<H", data, (block * 32 + j) * 2, value)
+    return torch.frombuffer(data, dtype=torch.bfloat16)
+
+
 def kv_offset(layer, group, kind, position):
     return ((((layer * KV_HEADS + group) * 2 + kind) * CONTEXT + position) * HEAD) * 2
 
 
 def stage_range(layer):
-    return (0 if layer == 0 else 1, len(PHASES) if layer == LAYERS - 1 else PHASES.index("REDUCE_DOWN") + 1)
+    return (0 if layer == 0 else 1, len(PHASES) if layer == LAYERS - 1 else PHASES.index("DOWN_PROJECT") + 1)
 
 
 def plan_calendar(layers, stages=None):
@@ -267,11 +293,10 @@ def run(options):
         stop = plan[-1]["stage"] + 1
         for layer in layers:
             root = windows[root_core(layer)]
-            if len(layers) == 1 and stop <= PHASES.index("REDUCE_DOWN"):
+            if len(layers) == 1 and stop <= PHASES.index("DOWN_PROJECT"):
                 hidden = scratch_data(worker, root, "hidden", torch.bfloat16, HIDDEN)
             else:
-                address = root + SCRATCH_OFFSET + Scratch.layer_hidden.offset + layer * HIDDEN * 2
-                hidden = copy_at(worker, address, torch.bfloat16, HIDDEN)
+                hidden = read_hidden_archive(worker, windows[hidden_archive_core(layer)], layer)
             hidden_rows.append(hidden.float())
             append = torch.stack(
                 [
@@ -318,6 +343,11 @@ def run(options):
                 "model": "Qwen3-1.7B",
                 "mode": options.mode,
                 "attention_output": "row_sharded",
+                "attention_residual": "compact_archive_pull",
+                "ffn_output": "row_sharded",
+                "ffn_input": "compact_archive_pull",
+                "hidden_archive_cores": [hidden_archive_core(layer) for layer in range(LAYERS)],
+                "hidden_input": "compact_archive_pull",
                 "case": options.case,
                 "token_id": token,
                 "position": position,

@@ -6,9 +6,28 @@ Follow the [WSE memory DFX skill](../../../../.claude/skills/wse-memory-dfx/SKIL
 
 ## Placement and synchronization
 
-The 32 QKV cores are deployed as eight groups, one per KV head. Each attention leader waits for its own QKV group. The output projection waits for all eight attention leaders. Sixteen row owners gather BF16 context into Local SRAM and compute their assigned output rows over the complete projection depth. They add their residual and send final BF16 shards to the layer's distribution core.
+The 32 QKV cores are deployed as eight groups, one per KV head. Each
+attention leader waits for its own QKV group. The output projection waits
+for all eight attention leaders. Sixteen row owners gather packed BF16
+context, compute their complete output rows, add the residual and write packed
+rows into the attention archive. The FFN group reads it directly after
+the output projection completes. Each 32-element context block occupies
+53 bytes in the packet. The reader fetches the original BF16 block when
+the packet marks it for fallback.
 
-Gate/up and down projections use 36 cores. Gate/up rotates surplus tiles across PEs, and the down-projection producers send losslessly encoded FP32 partials to preassigned slots in the rotating reduction core's Local SRAM. The calendar orders all the writes before the reduction.
+Gate/up uses 36 cores and rotates surplus tiles across PEs. Each core
+sends its completed BF16 activation shard into a statically assigned
+interval on one of four collector cores. The collectors own down-projection
+rows, so they gather one of their four input ranges locally. Sixteen
+down-projection cores compute complete output rows using the original
+FP32 accumulation order. They add the residual and write their rows into
+an archive on a core shared with the next QKV group.
+
+The next layer's QKV, or the final vocabulary projection, waits for the
+down-projection group and reads the archive directly. Residual blocks store
+32 BF16 values in 49 bytes. Gate/up activation blocks use 57 bytes to cover
+a wider exponent range. Each consumer PE reads one contiguous packed
+range and fetches raw blocks only when their marker calls for it.
 
 The chip's shared synchronization SRAM contains separate application and calendar regions. Within each participating core, PEs use the application region to exchange readiness through ordinary release/acquire operations. The Global KV window and Local SRAM base addresses are static for the lifetime of the Worker.
 

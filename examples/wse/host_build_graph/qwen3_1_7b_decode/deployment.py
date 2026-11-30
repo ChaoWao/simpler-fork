@@ -18,6 +18,12 @@ from safetensors import safe_open
 
 CORES, LAYERS, HIDDEN, HEAD, KV_HEADS, CONTEXT = 36, 28, 2048, 128, 8, 512
 VOCAB = 151936
+INTERMEDIATE = 6144
+ARCHIVE_BYTES_PER_BLOCK = 49
+CONTEXT_ARCHIVE_BYTES_PER_BLOCK = 53
+FFN_ARCHIVE_BYTES_PER_BLOCK = 57
+HIDDEN_ARCHIVE_RANK = 5
+SYNC_ROLES = 13
 METADATA_BYTES = 8192
 SCRATCH_OFFSET = 96 << 20
 PHASES = (
@@ -25,10 +31,8 @@ PHASES = (
     "QKV",
     "ATTENTION",
     "O_PROJECT",
-    "DISTRIBUTE_O",
     "FFN",
     "DOWN_PROJECT",
-    "REDUCE_DOWN",
     "VOCAB",
     "LOCAL_BEST",
     "GREEDY",
@@ -72,12 +76,10 @@ class Scratch(ct.Structure):
                 ("output_input", HIDDEN),
                 ("output_shard", OUTPUT_ROWS_PER_CORE),
                 ("ffn", 192),
+                ("ffn_input", INTERMEDIATE),
             )
         ]
-        + [
-            (name, ct.c_float * count)
-            for name, count in (("projection", HIDDEN), ("scores", 2 * CONTEXT), ("weighted", 4 * 2 * HEAD))
-        ]
+        + [(name, ct.c_float * count) for name, count in (("scores", 2 * CONTEXT), ("weighted", 4 * 2 * HEAD))]
         + [
             ("kv_page", ct.c_uint16 * (4 * 2 * 16 * HEAD)),
             ("logits", ct.c_float * 4224),
@@ -86,13 +88,15 @@ class Scratch(ct.Structure):
             ("rms_partial", ct.c_float * 4),
             ("gemv_alignment", ct.c_uint8 * 8),
             ("gemv_store", ct.c_float * 128),
-            ("packed_projection", ct.c_uint8 * (2 * 4 * 2064)),
             ("ffn_tiles", ct.c_uint32 * (LAYERS * 4)),
-            ("second_projection", ct.c_float * 2048),
             ("panel", ct.c_uint8 * (4 * 2 * 12288)),
-            ("hidden_packet", ct.c_uint8 * (4 * 16 * 65)),
-            ("layer_hidden", ct.c_uint16 * (LAYERS * HIDDEN)),
-            ("reduction_inbox", ct.c_uint8 * (52 * 4 * 2064)),
+            ("hidden_packet", ct.c_uint8 * (4 * 9 * 192 // 32 * FFN_ARCHIVE_BYTES_PER_BLOCK)),
+            ("ffn_archive", ct.c_uint8 * (INTERMEDIATE // 32 * FFN_ARCHIVE_BYTES_PER_BLOCK)),
+            ("context_archive", ct.c_uint8 * (2 * HEAD // 32 * CONTEXT_ARCHIVE_BYTES_PER_BLOCK)),
+            ("attention_archive", ct.c_uint8 * (HIDDEN // 32 * ARCHIVE_BYTES_PER_BLOCK)),
+            ("attention_fallback", ct.c_uint16 * HIDDEN),
+            ("hidden_archive", ct.c_uint8 * (LAYERS * (HIDDEN // 32) * ARCHIVE_BYTES_PER_BLOCK)),
+            ("hidden_fallback", ct.c_uint16 * (LAYERS * HIDDEN)),
         ]
     )
 
@@ -102,6 +106,10 @@ SCRATCH_BYTES = (ct.sizeof(Scratch) + 63) // 64 * 64
 
 def root_core(layer):
     return (4 * layer + layer % 4) % CORES
+
+
+def hidden_archive_core(layer):
+    return (root_core(layer) + HIDDEN_ARCHIVE_RANK) % CORES
 
 
 def core_layout(core, checkpoint, sources, bases):
@@ -151,8 +159,11 @@ def core_layout(core, checkpoint, sources, bases):
         widths = [192 if (c - 12 * layer) % CORES < 12 else 160 for c in range(CORES)]
         weights.ffn_width = widths[core]
         start = sum(widths[:core])
-        for name, axis in (("gate", 0), ("up", 0), ("down", 1)):
-            put(weights, name, prefix + f"mlp.{name}_proj.weight", axis, start, start + widths[core])
+        for name in ("gate", "up"):
+            put(weights, name, prefix + f"mlp.{name}_proj.weight", 0, start, start + widths[core])
+        if role < QKV_CORES and role % OUTPUT_RANK_STRIDE == 1:
+            start = role // OUTPUT_RANK_STRIDE * OUTPUT_ROWS_PER_CORE
+            put(weights, "down", prefix + "mlp.down_proj.weight", 0, start, start + OUTPUT_ROWS_PER_CORE)
     put(meta, "final_norm", "model.norm.weight")
     meta.vocab_first = VOCAB // 32 * core // CORES * 32
     end = VOCAB // 32 * (core + 1) // CORES * 32
@@ -177,7 +188,7 @@ def upload_weights(worker, windows, model, initial_layer=0):
             local, shards, end = core_layout(core, checkpoint, sources, bases)
             if SCRATCH_OFFSET + SCRATCH_BYTES > window.nbytes:
                 raise ValueError(f"scratch exceeds Core {core} application capacity")
-            # Pack column shards into independent row-major matrices before one Host copy per core.
+            # Each core receives one packed image containing its row-major weight shards.
             local.initial_layer = initial_layer
             image = torch.zeros(end, dtype=torch.uint8)
             image[: ct.sizeof(local)] = torch.frombuffer(bytearray(local), dtype=torch.uint8)

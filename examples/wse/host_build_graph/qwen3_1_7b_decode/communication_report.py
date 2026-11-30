@@ -79,7 +79,7 @@ def captures(run):
         yield path, names, read_json(path / "chip_swimlane_records.json")
 
 
-def category(stage, src, dst, issuer, mode, row_sharded=False):
+def category(stage, src, dst, issuer, mode, attention_rows=False, ffn_rows=False):
     if src == -1:
         return "KV read"
     if dst == -1:
@@ -90,8 +90,13 @@ def category(stage, src, dst, issuer, mode, row_sharded=False):
         return "QKV gather" if stage == "GATHER" else "Context scatter"
     if stage == "EMBED":
         return "Embedding broadcast"
-    if row_sharded and stage == "O_PROJECT":
+    if attention_rows and stage == "O_PROJECT":
         return "Context gather" if issuer == dst else "Attention output shard"
+    if ffn_rows and stage == "FFN":
+        require(issuer == src, "The FFN shard owner must write the collector")
+        return "FFN activation shard"
+    if ffn_rows and stage == "DOWN_PROJECT":
+        return "FFN input gather" if issuer == dst else "FFN output shard"
     if mode == "compact" and stage in ("O_PROJECT", "DOWN_PROJECT"):
         require(issuer == src, "Expected producer to push its partial sum")
         return "O reduction" if stage == "O_PROJECT" else "Down reduction"
@@ -117,6 +122,7 @@ class Communication:
             "Full device decode required",
         )
         layout = read_json(run / "layout.json")
+        self.placement = layout["cores"]
         self.deployed_cores = len(layout["cores"])
         self.cap = {c["core_id"]: c["application_bytes"] for c in layout["cores"]}
         self.cap[-1] = layout["global_kv"]["window_bytes"]
@@ -201,7 +207,7 @@ class Communication:
                 self.layer_spans[layer].append((start, end))
                 self.windows[key] = (start, end, task, name)
                 self.execution_cores[layer, name].add(core)
-                if name in ("DISTRIBUTE_O", "REDUCE_O", "REDUCE_DOWN"):
+                if name in ("DISTRIBUTE_O", "DISTRIBUTE_DOWN", "REDUCE_O", "REDUCE_DOWN"):
                     self.root_bounds[layer, name, core, pe] = (start, end)
                 self.add(
                     start,
@@ -289,9 +295,234 @@ class Communication:
         self.mailboxes[dst, slot].append((beg, consumer_end, layer, stage, core))
         self.mailbox_writes[layer, stage] += 1
 
+    def ffn_weight_shards(self):
+        shards = {}
+        rows = {}
+        for placement in self.placement:
+            core = placement["core_id"]
+            for weight in placement["weights"]:
+                names = weight["name"].split(".")
+                if len(names) != 6 or names[3] != "mlp":
+                    continue
+                target = {"gate_proj": shards, "down_proj": rows}.get(names[4])
+                if target is not None:
+                    target[int(names[2]), core] = weight["low"], weight["high"]
+        return shards, rows
+
+    def ffn_payload(self, low, high, pe, gather):
+        if "ffn_archive" in self.scratch:
+            archive = self.scratch["ffn_archive"]
+            raw = self.scratch["ffn_input"]
+            recs = raw["bytes"] // 64
+            record = archive["bytes"] // recs
+            offset = archive["offset"] + low // 32 * record
+            packet = self.scratch["hidden_packet"]
+            staging = packet["offset"] + pe * (packet["bytes"] // self.pes)
+            size = (high - low) // 32 * record
+            return (offset, staging, size) if gather else (staging, offset, size)
+        offset = self.scratch["ffn_input"]["offset"] + low * 2
+        source = offset if gather else self.scratch["ffn"]["offset"]
+        return source, offset, (high - low) * 2
+
+    def ffn_paths(self):
+        shards, rows = self.ffn_weight_shards()
+        kernel_begins = {}
+        for (layer, _, _, _), (start, _, _, name) in self.windows.items():
+            key = layer, name
+            kernel_begins[key] = min(start, kernel_begins.get(key, start))
+
+        collector_width = self.deployed_cores // self.pes
+        output = self.scratch["output_shard"]
+        lane_bytes = output["bytes"] // self.pes
+        archive = self.scratch.get("hidden_archive")
+        hidden = self.scratch["hidden"]
+        packet = self.scratch["hidden_packet"]
+        layer_count = len(self.manifest["layers"])
+        expected = {}
+        for layer in self.manifest["layers"]:
+            down_start = kernel_begins[layer, "DOWN_PROJECT"]
+            groups = list(range(0, self.deployed_cores, collector_width))
+            collectors = groups
+            if "hidden_archive_cores" in self.manifest:
+                owners = self.execution_cores[layer, "DOWN_PROJECT"]
+                collectors = [min(c for c in owners if begin <= c < begin + collector_width) for begin in groups]
+            if archive:
+                archive_owners = self.manifest.get("hidden_archive_cores")
+                sink = archive_owners[layer] if archive_owners else (4 * layer + layer % 4) % self.deployed_cores
+                next_layer, next_stage = (layer + 1, "QKV") if layer + 1 < layer_count else (layer, "VOCAB")
+                assembly_start = kernel_begins[next_layer, next_stage]
+                layer_bytes = archive["bytes"] // layer_count
+                bytes_per_lane = layer_bytes // self.pes
+                bytes_per_shard = layer_bytes // (hidden["bytes"] // lane_bytes)
+                archive_start = archive["offset"] + layer * layer_bytes
+                for c in self.execution_cores[next_layer, next_stage] - {sink}:
+                    for pe in range(self.pes):
+                        expected[
+                            next_layer,
+                            "Hidden archive read",
+                            sink,
+                            c,
+                            pe,
+                            archive_start + pe * bytes_per_lane,
+                            packet["offset"] + pe * (packet["bytes"] // self.pes),
+                            bytes_per_lane,
+                        ] = 2**64 - 1
+            else:
+                assembly_start = kernel_begins[layer, "DISTRIBUTE_DOWN"]
+                (sink,) = self.execution_cores[layer, "DISTRIBUTE_DOWN"]
+            for src in range(self.deployed_cores):
+                collector = collectors[src // collector_width]
+                if src != collector:
+                    low, high = shards[layer, src]
+                    pe = (src + layer) % self.pes
+                    expected[
+                        (
+                            layer,
+                            "FFN activation shard",
+                            src,
+                            collector,
+                            pe,
+                            *self.ffn_payload(low, high, pe, gather=False),
+                        )
+                    ] = down_start
+
+            for core in self.execution_cores[layer, "DOWN_PROJECT"]:
+                low, high = rows[layer, core]
+                require((high - low) * 2 == output["bytes"], "Unexpected down-projection shard width")
+                for pe in range(self.pes):
+                    collector = collectors[pe]
+                    if collector != core:
+                        begin = shards[layer, groups[pe]][0]
+                        end = shards[layer, groups[pe] + collector_width - 1][1]
+                        expected[
+                            (
+                                layer,
+                                "FFN input gather",
+                                collector,
+                                core,
+                                pe,
+                                *self.ffn_payload(begin, end, pe, gather=True),
+                            )
+                        ] = assembly_start
+                    if core != sink:
+                        offset = pe * lane_bytes
+                        if archive:
+                            row = low * 2 + offset
+                            expected[
+                                layer,
+                                "FFN output shard",
+                                core,
+                                sink,
+                                pe,
+                                packet["offset"] + pe * (packet["bytes"] // self.pes),
+                                archive_start + row // lane_bytes * bytes_per_shard,
+                                bytes_per_shard,
+                            ] = assembly_start
+                            continue
+                        expected[
+                            layer,
+                            "FFN output shard",
+                            core,
+                            sink,
+                            pe,
+                            output["offset"] + offset,
+                            hidden["offset"] + low * 2 + offset,
+                            lane_bytes,
+                        ] = assembly_start
+        return expected
+
+    def contains(self, field, offset, size):
+        window = self.scratch[field]
+        return window["offset"] <= offset and offset + size <= window["offset"] + window["bytes"]
+
+    def attention_archive_paths(self, archive):
+        packet = self.scratch["hidden_packet"]
+        lanes = archive["bytes"] // self.pes
+        rows_per_lane = self.scratch["after_attention"]["bytes"] // self.pes
+        bytes_per_shard = self.scratch["output_shard"]["bytes"] // self.pes
+        record = lanes // (rows_per_lane // bytes_per_shard)
+        gate_begin = {}
+        for (layer, _, _, _), (start, _, _, phase) in self.windows.items():
+            if phase == "FFN":
+                gate_begin[layer] = min(start, gate_begin.get(layer, start))
+
+        expected = {}
+        for layer in self.manifest["layers"]:
+            root = (4 * layer + layer % 4) % self.deployed_cores
+            for core in self.execution_cores[layer, "O_PROJECT"] - {root}:
+                rank = (core - root) % self.deployed_cores
+                for pe in range(self.pes):
+                    row = rank // 2 * self.pes + pe
+                    expected[
+                        layer,
+                        "Attention archive shard",
+                        core,
+                        root,
+                        pe,
+                        packet["offset"] + pe * (packet["bytes"] // self.pes),
+                        archive["offset"] + row * record,
+                        record,
+                    ] = gate_begin[layer]
+            for core in self.execution_cores[layer, "FFN"] - {root}:
+                for pe in range(self.pes):
+                    expected[
+                        layer,
+                        "Attention archive read",
+                        root,
+                        core,
+                        pe,
+                        archive["offset"] + pe * lanes,
+                        packet["offset"] + pe * (packet["bytes"] // self.pes),
+                        lanes,
+                    ] = 2**64 - 1
+        return expected
+
+    def transfer_category(self, stage, src, dst, core, source_offset, destination_offset, size):
+        if "attention_archive" in self.scratch:
+            if stage == "FFN" and core == dst:
+                if self.contains("attention_archive", source_offset, size):
+                    return "Attention archive read"
+                require(self.contains("attention_fallback", source_offset, size), "Invalid attention archive source")
+                return "Attention fallback read"
+            if stage == "O_PROJECT" and core == src:
+                if self.contains("attention_archive", destination_offset, size):
+                    return "Attention archive shard"
+                require(
+                    self.contains("attention_fallback", destination_offset, size), "Invalid attention archive target"
+                )
+                return "Attention output fallback"
+        if "ffn_archive" in self.scratch:
+            if stage == "FFN" and core == src and self.contains("ffn_input", destination_offset, size):
+                return "FFN activation fallback"
+            if stage == "DOWN_PROJECT" and core == dst and self.contains("ffn_input", source_offset, size):
+                return "FFN input fallback read"
+        if "hidden_fallback" in self.scratch:
+            if stage in ("QKV", "VOCAB"):
+                return (
+                    "Hidden fallback read"
+                    if self.contains("hidden_fallback", source_offset, size)
+                    else "Hidden archive read"
+                )
+            if stage == "DOWN_PROJECT" and dst != core and self.contains("hidden_fallback", destination_offset, size):
+                return "FFN output fallback"
+        return category(
+            stage,
+            src,
+            dst,
+            core,
+            self.manifest["mode"],
+            self.manifest.get("attention_output") == "row_sharded",
+            self.manifest.get("ffn_output") == "row_sharded",
+        )
+
     def transfers(self):
         mode = self.manifest["mode"]
-        row_sharded = self.manifest.get("attention_output") == "row_sharded"
+        attention_rows = self.manifest.get("attention_output") == "row_sharded"
+        ffn_rows = self.manifest.get("ffn_output") == "row_sharded"
+        ffn_paths = self.ffn_paths() if ffn_rows else {}
+        attention_archive = self.scratch.get("attention_archive")
+        if attention_archive:
+            ffn_paths.update(self.attention_archive_paths(attention_archive))
         for beg, end, layer, stage, core, pe, src, so, dst, do, n in events(self.run, "transfer"):
             task, name = self.window(beg, end, layer, stage, core, pe)
             require(n > 0 and src != dst and core in (src, dst), "Transfer endpoints or issuer")
@@ -300,9 +531,19 @@ class Communication:
                     cid in self.cap and (offset == PRIVATE and cid == core or 0 <= offset <= self.cap[cid] - n),
                     "Transfer crosses an application window",
                 )
-            group = category(name, src, dst, core, mode, row_sharded)
+            group = self.transfer_category(name, src, dst, core, so, do, n)
             if mode == "compact" and group in ("O reduction", "Down reduction"):
                 self.check_mailbox(layer, name, core, pe, dst, do, n, beg, end)
+            if group in (
+                "FFN activation shard",
+                "FFN input gather",
+                "FFN output shard",
+                "Hidden archive read",
+                "Attention archive shard",
+                "Attention archive read",
+            ):
+                deadline = ffn_paths.pop((layer, group, src, dst, pe, so, do, n), None)
+                require(deadline is not None and end <= deadline, f"Invalid or late {group} at layer {layer}")
             if group == "Attention output shard":
                 layout = self.scratch["after_attention"]
                 sink = "DISTRIBUTE_O" if (layer, "DISTRIBUTE_O") in self.execution_cores else "REDUCE_O"
@@ -358,8 +599,9 @@ class Communication:
                 )
                 previous_end = consumer_end
         if mode == "compact":
-            expected = 28 if row_sharded else 56
+            expected = 28 * (2 - attention_rows - ffn_rows)
             require(len(self.mailbox_writes) == expected, "Missing projection inbox pushes in a decoder layer")
+        require(not ffn_paths, "Missing completed projection shard transfers")
 
     def kernel_sync(self):
         # Software instrumentation provides the actual store or successful polling interval.
@@ -378,6 +620,8 @@ class Communication:
             ]
         if self.manifest.get("attention_output") == "row_sharded":
             roles.append("Context ready on output core")
+        if self.manifest.get("ffn_output") == "row_sharded":
+            roles.extend(("Gate/up shard ready for collector", "Down input ready on output core"))
         total = read_json(self.run / "layout.json")["sync"]["bytes"]
         signals = defaultdict(list)
         released = 0
@@ -390,7 +634,11 @@ class Communication:
             clears_finished_phase = (
                 store
                 and value == 0
-                and ((name == "O_PROJECT" and role in (0, 3)) or (name in ("DISTRIBUTE_O", "REDUCE_O") and role == 10))
+                and (
+                    (name == "O_PROJECT" and role in (0, 3))
+                    or (name in ("DISTRIBUTE_O", "REDUCE_O") and role == 10)
+                    or (name == "DISTRIBUTE_DOWN" and role == 12)
+                )
             )
             require(
                 wlayer == layer and (wcore == core or clears_finished_phase),
@@ -660,6 +908,10 @@ def summary(before, after):
             "O reduction",
             "Attention output shard",
             "Attention residual broadcast",
+            "FFN activation shard",
+            "FFN input gather",
+            "FFN output shard",
+            "Hidden archive read",
         ):
             record = run["layer0_examples"].get(group)
             if record:
