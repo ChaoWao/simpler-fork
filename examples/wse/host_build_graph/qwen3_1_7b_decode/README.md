@@ -6,32 +6,69 @@ Follow the [WSE memory DFX skill](../../../../.claude/skills/wse-memory-dfx/SKIL
 
 ## Placement and synchronization
 
-The 32 QKV cores are deployed as eight groups, one per KV head. Each
-attention leader waits for its own QKV group. The output projection waits
-for all eight attention leaders. Sixteen row owners gather packed BF16
-context, compute their complete output rows, add the residual and write packed
-rows into the attention archive. The FFN group reads it directly after
-the output projection completes. Each 32-element context block occupies
-53 bytes in the packet. The reader fetches the original BF16 block when
-the packet marks it for fallback.
+The embedding core divides the 32 QKV destinations among its four PEs.
+Each transfer writes one complete embedding. The 32 QKV cores form eight
+sets, one per KV head, and each attention leader waits for its own QKV set.
+
+One decoder task spans all 28 layers. After the initial Attention stage,
+each PE advances inside that task using the readiness words for its inputs.
+Each output-projection PE reads two packed context ranges as their heads
+publish them. Its core begins projection once all four PEs have assembled
+the complete input. Full decode packs each 32-value context block into
+51 bytes with four-bit exponent deltas and two absolute exponent slots.
+Blocks outside that range fall back to the original BF16 values. Single-layer
+diagnostics keep the 53-byte snapshot representation.
+
+The projection adds the residual and sends packed 128-row packets to
+four statically assigned SRAM ranges, one for each FFN PE's input lane.
+Each producer core publishes its packet after copying it. A PE acquires
+its lane as soon as all four contributing cores have published, reads it
+and computes its RMS partial.
+The four PEs on each core combine those partials before starting gate/up.
 
 Gate/up uses 36 cores and rotates surplus tiles across PEs. Each core
 sends its completed BF16 activation shard into a statically assigned
 interval on one of four collector cores. The collectors own down-projection
-rows, so they gather one of their four input ranges locally. Sixteen
-down-projection cores compute complete output rows using the original
-FP32 accumulation order. They add the residual and write their rows into
-an archive on a core shared with the next QKV group.
+rows, so they gather one of their four input ranges locally. Each Down PE
+gathers and decodes its own input range when that collector's nine shards
+have arrived. The four PEs share the decoded input and start the down
+projection after all four ranges are ready. The sixteen down-projection
+cores compute complete output rows in the original FP32 accumulation order.
 
-The next layer's QKV, or the final vocabulary projection, waits for the
-down-projection group and reads the archive directly. Residual blocks store
-32 BF16 values in 49 bytes. Gate/up activation blocks use 57 bytes to cover
-a wider exponent range. Each consumer PE reads one contiguous packed
-range and fetches raw blocks only when their marker calls for it.
+Both projections pack each core's four 32-row blocks in one contiguous
+SRAM interval. The last PE to publish a block writes all 128 packed rows
+with one copy. Down writes each 512-row residual lane to an owner that
+produces rows in that lane and participates in the next QKV stage.
 
-The chip's shared synchronization SRAM contains separate application and calendar regions. Within each participating core, PEs use the application region to exchange readiness through ordinary release/acquire operations. The Global KV window and Local SRAM base addresses are static for the lifetime of the Worker.
+After layer 0, QKV and Attention also run inside the decoder task. Each
+QKV PE begins preparing its input as soon as the four Down packets
+for its residual lane are ready. Each Attention leader waits for the
+16 QKV PEs that produce its own KV head. The vocabulary and token selection
+stages also run inside the decoder task. Each vocabulary PE reads its
+final residual lane as soon as that lane is ready. The last PE on each
+core publishes the core's best candidate. The selecting PE on the layer
+root reads those candidates and resolves equal scores by token ID.
+A candidate uses five bytes for its BF16 score and 18-bit token ID.
+Residual blocks store
+32 BF16 values in 49 bytes. Gate/up activation blocks use 53 bytes. The
+first format stores five-bit exponent deltas. The second fits a narrower
+four-bit window and stores up to four absolute exponents for values
+outside it. Raw BF16 blocks cover inputs outside both formats. The fixed
+size lets each consumer PE read one contiguous packed range.
+
+The chip's shared synchronization SRAM contains separate application and
+calendar regions. The per-layer application words track packet publication,
+attention residual lanes, FFN collectors, hidden residual lanes, QKV heads
+and attention heads. The packet uploader clears its word after copying.
+Down clears the attention residual words after all collector inputs are
+ready. Vocabulary clears the earlier layer words once the final input
+lanes are ready. Token selection clears the final residual and candidate
+words after all vocabulary cores have published.
 
 ## Validate capacity and inspect the run
+
+For a single-layer run, `--stages` treats `O_FFN_DOWN` as one stage.
+Use `--save-state` before that stage and `--state` to resume from it.
 
 ```bash
 module=examples.wse.host_build_graph.qwen3_1_7b_decode
@@ -43,4 +80,4 @@ python -m "$module.capacity_audit" --model "$model" --reference "$reference" \
 - `phase_names.json` maps calendar task IDs to layer, stage and KV head. `calendar.json` records the assigned PEs and bound predecessor offsets.
 - `layout.json` describes deployed weights, activation and scratch intervals. `wse_sram.json` records the physical SRAM windows and runtime reserve usage.
 - `actual.safetensors` holds model outputs. `accuracy.json` compares them with the independent reference.
-- `transfers/` and `chip_swimlane_records.json` carry same-run timestamps for software copies, PE execution and synchronization. Simulator intervals include Host scheduling and kernel waits.
+- `transfers/` and `chip_swimlane_records.json` carry same-run timestamps for copies, synchronization and PE execution. The logical layer stages are recorded within the decoder task on each PE. The timing comparison shows whole kernel intervals and intervals with recorded application synchronization waits subtracted. Both still include Host scheduling.

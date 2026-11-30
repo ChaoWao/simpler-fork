@@ -29,6 +29,8 @@ from simpler_setup.kernel_compiler import KernelCompiler
 from .deployment import (
     ARCHIVE_BYTES_PER_BLOCK,
     CONTEXT,
+    CONTEXT_ARCHIVE_BYTES_PER_BLOCK,
+    CONTEXT_PACKET_BYTES_PER_BLOCK,
     CORES,
     HEAD,
     HIDDEN,
@@ -58,7 +60,7 @@ def build(output=None):
     compiler = KernelCompiler("wsesim")
     includes = compiler.get_orchestration_include_dirs("host_build_graph")
     image = compiler.compile_incore(str(KERNELS / "compute.cpp"), core_type="", extra_include_dirs=includes)
-    core = CoreCallable.build(signature=[D.IN] * 7, binary=image)
+    core = CoreCallable.build(signature=[D.IN] * 8, binary=image)
     orch = compiler.compile_orchestration("host_build_graph", str(KERNELS / "orchestration.cpp"))
     if output is not None:
         write_json(
@@ -89,17 +91,23 @@ def scratch_data(worker, address, name, dtype, count):
     return copy_at(worker, address + SCRATCH_OFFSET + getattr(Scratch, name).offset, dtype, count)
 
 
-def read_hidden_archive(worker, root, layer):
+def read_hidden_archive(worker, windows, layer):
     blocks = HIDDEN // 32
     packet_size = ARCHIVE_BYTES_PER_BLOCK * blocks
     offset = SCRATCH_OFFSET + Scratch.hidden_archive.offset + layer * packet_size
-    compact = bytes(copy_at(worker, root + offset, torch.uint8, packet_size).tolist())
+    lane_bytes = packet_size // 4
+    owners = [windows[hidden_archive_core(layer, lane)] for lane in range(4)]
+    compact = b"".join(
+        bytes(copy_at(worker, root + offset + lane * lane_bytes, torch.uint8, lane_bytes).tolist())
+        for lane, root in enumerate(owners)
+    )
     data = bytearray(HIDDEN * 2)
     for block in range(blocks):
         start = block * ARCHIVE_BYTES_PER_BLOCK
         packet = compact[start : start + ARCHIVE_BYTES_PER_BLOCK]
         if packet[0] == 255:
             fallback = SCRATCH_OFFSET + Scratch.hidden_fallback.offset + layer * HIDDEN * 2 + block * 64
+            root = owners[block // (blocks // 4)]
             data[block * 64 : (block + 1) * 64] = bytes(copy_at(worker, root + fallback, torch.uint8, 64).tolist())
             continue
         low = packet[0]
@@ -117,26 +125,29 @@ def kv_offset(layer, group, kind, position):
 
 
 def stage_range(layer):
-    return (0 if layer == 0 else 1, len(PHASES) if layer == LAYERS - 1 else PHASES.index("DOWN_PROJECT") + 1)
+    return (0 if layer == 0 else 1, len(PHASES) if layer == LAYERS - 1 else PHASES.index("O_FFN_DOWN") + 1)
 
 
 def plan_calendar(layers, stages=None):
     plan = []
-    for layer in layers:
-        begin, end = stage_range(layer)
-        if stages:
-            first, stop = map(int, stages.split(":"))
-            if len(layers) != 1 or not begin <= first < stop <= end:
-                raise ValueError("stage interval outside this layer's calendar")
-            begin, end = first, stop
-        for stage in range(begin, end):
-            name = PHASES[stage]
-            task = {"layer": layer, "stage": stage, "name": name}
-            if name in ("QKV", "ATTENTION"):
-                for head in range(KV_HEADS):
-                    plan.append({"task_id": len(plan), **task, "kv_head": head})
-            else:
-                plan.append({"task_id": len(plan), **task})
+    resident = len(layers) > 1
+    layer = layers[0]
+    begin, end = stage_range(layer)
+    if stages:
+        first, stop = map(int, stages.split(":"))
+        if resident or not begin <= first < stop <= end:
+            raise ValueError("stage interval outside this layer's calendar")
+        begin, end = first, stop
+    for stage in range(begin, end):
+        name = PHASES[stage]
+        task = {"layer": layer, "stage": stage, "name": name}
+        if resident and name == "O_FFN_DOWN":
+            plan.append({"task_id": len(plan), **task, "name": "DECODE", "end_layer": layers[-1] + 1})
+        elif name in ("QKV", "ATTENTION"):
+            for head in range(KV_HEADS):
+                plan.append({"task_id": len(plan), **task, "kv_head": head})
+        else:
+            plan.append({"task_id": len(plan), **task})
     return plan
 
 
@@ -167,7 +178,7 @@ def launch_calendar(worker, handle, windows, global_mem, plan, token_at_position
     for scalar in [
         global_mem.base,
         first["layer"],
-        last["layer"] + 1,
+        last.get("end_layer", last["layer"] + 1),
         token,
         position,
         first["stage"],
@@ -198,7 +209,11 @@ def collect_logits(worker, root, windows, meta):
 
 
 def collect_ffn_tiles(worker, windows, metadata, plan, out):
-    layers = [row["layer"] for row in plan if row["name"] == "FFN"]
+    layers = (
+        list(range(plan[0]["layer"], plan[-1]["end_layer"]))
+        if plan[-1]["name"] == "DECODE"
+        else [row["layer"] for row in plan if row["name"] == "O_FFN_DOWN"]
+    )
     if not layers:
         return
     per_core = []
@@ -293,10 +308,10 @@ def run(options):
         stop = plan[-1]["stage"] + 1
         for layer in layers:
             root = windows[root_core(layer)]
-            if len(layers) == 1 and stop <= PHASES.index("DOWN_PROJECT"):
+            if len(layers) == 1 and stop <= PHASES.index("O_FFN_DOWN"):
                 hidden = scratch_data(worker, root, "hidden", torch.bfloat16, HIDDEN)
             else:
-                hidden = read_hidden_archive(worker, windows[hidden_archive_core(layer)], layer)
+                hidden = read_hidden_archive(worker, windows, layer)
             hidden_rows.append(hidden.float())
             append = torch.stack(
                 [
@@ -323,7 +338,7 @@ def run(options):
                     },
                     str(options.save_state),
                 )
-            if layer == LAYERS - 1 and stop == len(PHASES):
+            if layer == LAYERS - 1 and (len(layers) > 1 or stop == len(PHASES)):
                 norm, logits, greedy = collect_logits(worker, root, windows, meta)
 
         actual = {
@@ -343,10 +358,20 @@ def run(options):
                 "model": "Qwen3-1.7B",
                 "mode": options.mode,
                 "attention_output": "row_sharded",
-                "attention_residual": "compact_archive_pull",
+                "attention_residual": "lane_archive_pull",
                 "ffn_output": "row_sharded",
                 "ffn_input": "compact_archive_pull",
-                "hidden_archive_cores": [hidden_archive_core(layer) for layer in range(LAYERS)],
+                "down_within_ffn": True,
+                "hidden_archive_cores": [
+                    [hidden_archive_core(layer, lane) for lane in range(4)] for layer in range(LAYERS)
+                ],
+                "cross_layer_pipeline": len(layers) > 1,
+                "resident_decoder": len(layers) > 1,
+                "resident_tail": len(layers) > 1,
+                "context_packet_bytes": (
+                    CONTEXT_PACKET_BYTES_PER_BLOCK if len(layers) > 1 else CONTEXT_ARCHIVE_BYTES_PER_BLOCK
+                )
+                * (2 * HEAD // 32),
                 "hidden_input": "compact_archive_pull",
                 "case": options.case,
                 "token_id": token,

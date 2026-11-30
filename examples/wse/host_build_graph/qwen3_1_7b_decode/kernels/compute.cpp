@@ -22,6 +22,7 @@
 #include <thread>
 
 namespace qwen {
+static_assert(FFN_ARCHIVE_BYTES_PER_BLOCK == hidden_packet::FFN_BYTES);
 namespace {
 float fp(BF16 value) {
     uint32_t bits = static_cast<uint32_t>(value) << 16;
@@ -61,6 +62,10 @@ struct Run {
     unsigned layer, phase, mode, token, pos, core, pe;
     const LayerWeights &w;
     unsigned root, rank, group, quarter;
+    unsigned end_layer;
+
+    bool resident() const { return end_layer > meta.initial_layer + 1; }
+    bool has_next_layer() const { return layer + 1 < end_layer; }
 
     uint8_t *base(unsigned c) const { return reinterpret_cast<uint8_t *>(meta.local_base[c]); }
     Scratch &scratch(unsigned c) const { return *reinterpret_cast<Scratch *>(base(c) + SCRATCH_OFFSET); }
@@ -139,10 +144,10 @@ struct Run {
     }
     void embed() const {
         if (token < meta.vocab_first || token >= meta.vocab_first + meta.vocab_count) return;
-        const BF16 *src = weight(meta.vocab_offset) + (token - meta.vocab_first) * HIDDEN + pe * 512;
-        for (unsigned c = 0; c < CORES; ++c) {
-            if (mode && (c + CORES - root) % CORES >= 32) continue;
-            move(core, src, c, scratch(c).hidden + pe * 512, 512 * sizeof(BF16));
+        const BF16 *src = weight(meta.vocab_offset) + (token - meta.vocab_first) * HIDDEN;
+        for (unsigned c = pe; c < CORES; c += PES) {
+            if (mode && (c + CORES - root) % CORES >= QKV_CORES) continue;
+            move(core, src, c, scratch(c).hidden, HIDDEN * sizeof(BF16));
         }
     }
     void project(
@@ -159,11 +164,13 @@ struct Run {
         );
         std::copy_n(s.gemv_store[pe], 32, out);
     }
-    void clear_consumed(unsigned owner, unsigned index, unsigned producer_pe) const {
-        const unsigned slot = ((layer * SYNC_ROLES + index) * CORES + owner) * PES + producer_pe;
+    void clear_slot(unsigned slot) const {
         const auto t = qwen_trace::begin();
         __atomic_store_n(sync_ready + slot, 0u, __ATOMIC_RELEASE);
         qwen_trace::sync(t, layer, phase, core, pe, SYNC_READY_OFFSET + slot * sizeof(uint32_t), true, 0);
+    }
+    void clear_consumed(unsigned owner, unsigned index, unsigned producer_pe) const {
+        clear_slot(((layer * SYNC_ROLES + index) * CORES + owner) * PES + producer_pe);
     }
     void clear_consumed(unsigned index, unsigned producer_pe) const { clear_consumed(core, index, producer_pe); }
     void qkv(Scratch &s) const {
@@ -238,7 +245,15 @@ struct Run {
                 s.context[h][j] = bf(sum);
             }
             const unsigned block = h * (HEAD / OUTPUT_ROWS_PER_PE) + pe;
-            hidden_packet::encode_archive<5>(s.context[h] + pe * OUTPUT_ROWS_PER_PE, s.context_archive[block]);
+            const auto *rows = s.context[h] + pe * OUTPUT_ROWS_PER_PE;
+            if (resident()) {
+                auto *packed = reinterpret_cast<uint8_t *>(&s.context_archive);
+                hidden_packet::encode_escape_archive<CONTEXT_EXCEPTIONS>(
+                    rows, packed + block * CONTEXT_PACKET_BYTES_PER_BLOCK
+                );
+            } else {
+                hidden_packet::encode_archive<5>(rows, s.context_archive[block]);
+            }
         }
     }
     void attention(Scratch &s) const {
@@ -250,17 +265,57 @@ struct Run {
         rendezvous(9);
         merge(s);
     }
+    unsigned attention_owner(unsigned lane) const { return group_core(lane * (QKV_CORES / PES)); }
+    unsigned attention_slot(unsigned lane) const {
+        return ((layer * SYNC_ROLES + ATTENTION_OUTPUT_READY) * CORES + root) * PES + lane;
+    }
+    static constexpr unsigned ATTENTION_LANE_SHARDS = HIDDEN / PES / OUTPUT_ROWS_PER_CORE;
+    unsigned collector_slot(unsigned owner_layer, unsigned lane) const {
+        return ((owner_layer * SYNC_ROLES + FFN_COLLECTOR_READY) * CORES + layer_root(owner_layer)) * PES + lane;
+    }
+    unsigned hidden_slot(unsigned owner_layer, unsigned lane) const {
+        return ((owner_layer * SYNC_ROLES + HIDDEN_LANE_READY) * CORES + layer_root(owner_layer)) * PES + lane;
+    }
+    unsigned head_slot(unsigned owner_layer, unsigned head, unsigned role) const {
+        const unsigned owner = (layer_root(owner_layer) + head * PES) % CORES;
+        return ((owner_layer * SYNC_ROLES + role) * CORES + owner) * PES;
+    }
+    bool publish_shard(unsigned slot, unsigned count) const {
+        const auto start = qwen_trace::begin();
+        const uint32_t prior = __atomic_fetch_add(sync_ready + slot, 1u, __ATOMIC_ACQ_REL);
+        qwen_trace::sync(start, layer, phase, core, pe, SYNC_READY_OFFSET + slot * sizeof(uint32_t), true, prior + 1);
+        if (prior >= count) throw std::logic_error("Qwen archive completion overflow");
+        return prior + 1 == count;
+    }
+    void wait_shards(unsigned slot, unsigned count) const {
+        const auto start = qwen_trace::now_ns();
+        const auto trace = qwen_trace::begin();
+        unsigned spins = 0;
+        uint32_t value;
+        while ((value = __atomic_load_n(sync_ready + slot, __ATOMIC_ACQUIRE)) < count) {
+            if (++spins % 1024 == 0) {
+                if (qwen_trace::now_ns() - start > 60000000000ULL) throw std::runtime_error("Qwen archive timed out");
+                std::this_thread::yield();
+            }
+        }
+        qwen_trace::sync(trace, layer, phase, core, pe, SYNC_READY_OFFSET + slot * sizeof(uint32_t), false, value);
+    }
     void output_project(Scratch &s) const {
         for (unsigned head = pe; head < KV_HEADS; head += PES) {
+            if (resident() && layer != meta.initial_layer) wait_shards(head_slot(layer, head, CONTEXT_HEAD_READY), PES);
             const unsigned leader_core = group_core(head * PES);
             const auto &source = scratch(leader_core);
             constexpr unsigned blocks = 2 * HEAD / OUTPUT_ROWS_PER_PE;
             auto *packet = s.hidden_packet[pe];
             auto *output = s.output_input + head * 2 * HEAD;
-            move(leader_core, source.context_archive, core, packet, sizeof(source.context_archive));
+            const unsigned stride = resident() ? CONTEXT_PACKET_BYTES_PER_BLOCK : CONTEXT_ARCHIVE_BYTES_PER_BLOCK;
+            move(leader_core, source.context_archive, core, packet, blocks * stride);
             for (unsigned i = 0; i < blocks; ++i) {
                 auto *rows = output + i * OUTPUT_ROWS_PER_PE;
-                if (!hidden_packet::decode_archive<5>(packet + i * CONTEXT_ARCHIVE_BYTES_PER_BLOCK, rows)) {
+                const auto *packed = packet + i * stride;
+                const bool decoded = resident() ? hidden_packet::decode_escape_archive(packed, rows) :
+                                                  hidden_packet::decode_archive<5>(packed, rows);
+                if (!decoded) {
                     const unsigned h = i / (HEAD / OUTPUT_ROWS_PER_PE);
                     const unsigned row = i % (HEAD / OUTPUT_ROWS_PER_PE) * OUTPUT_ROWS_PER_PE;
                     move(leader_core, source.context[h] + row, core, rows, OUTPUT_ROWS_PER_PE * sizeof(BF16));
@@ -276,8 +331,11 @@ struct Run {
         project(weight(w.output), s.output_input, HIDDEN, first, block);
         for (unsigned j = 0; j < OUTPUT_ROWS_PER_PE; ++j)
             shard[j] = bf(fp(s.hidden[output_start + j]) + block[j]);
-        auto &archive = scratch(root);
-        write_archive_rows(s, root, shard, output_start, archive.attention_archive, archive.attention_fallback);
+        const unsigned lane = output_start / (HIDDEN / PES);
+        const unsigned target = attention_owner(lane);
+        auto &archive = scratch(target);
+        if (write_archive_rows(s, target, shard, output_start, archive.attention_archive, archive.attention_fallback))
+            publish_shard(attention_slot(lane), ATTENTION_LANE_SHARDS);
     }
     unsigned ffn_begin(unsigned c) const {
         const unsigned wide_begin = (layer * 12) % CORES;
@@ -295,12 +353,13 @@ struct Run {
         if (pe != (core + layer) % PES) return;
 
         wait_ready(FFN_SHARD_READY);
-        const unsigned collector = ffn_collector(core / FFN_COLLECTOR_WIDTH);
+        const unsigned lane = core / FFN_COLLECTOR_WIDTH;
+        const unsigned collector = ffn_collector(lane);
         auto &target = scratch(collector);
         const unsigned begin = ffn_begin(core);
         auto *packet = s.hidden_packet[pe];
         for (unsigned i = 0; i < w.ffn_width; i += OUTPUT_ROWS_PER_PE) {
-            if (!hidden_packet::encode_archive<6>(
+            if (!hidden_packet::encode_ffn_archive(
                     s.ffn + i, packet + i / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK
                 ))
                 move(core, s.ffn + i, collector, target.ffn_input + begin + i, OUTPUT_ROWS_PER_PE * sizeof(BF16));
@@ -309,6 +368,7 @@ struct Run {
             core, packet, collector, target.ffn_archive[begin / OUTPUT_ROWS_PER_PE],
             w.ffn_width / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK
         );
+        publish_shard(collector_slot(layer, lane), FFN_COLLECTOR_WIDTH);
         for (unsigned producer = 0; producer < PES; ++producer) {
             clear_consumed(1, producer);
             clear_consumed(4, producer);
@@ -316,6 +376,7 @@ struct Run {
         }
     }
     void down_project(Scratch &s) const {
+        wait_shards(collector_slot(layer, pe), FFN_COLLECTOR_WIDTH);
         const unsigned collector = ffn_collector(pe);
         const unsigned begin = ffn_begin(pe * FFN_COLLECTOR_WIDTH);
         const unsigned end = ffn_begin((pe + 1) * FFN_COLLECTOR_WIDTH);
@@ -326,12 +387,15 @@ struct Run {
             (end - begin) / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK
         );
         for (unsigned i = begin; i < end; i += OUTPUT_ROWS_PER_PE) {
-            if (!hidden_packet::decode_archive<6>(
+            if (!hidden_packet::decode_ffn_archive(
                     packet + (i - begin) / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK, s.ffn_input + i
                 ))
                 move(collector, source.ffn_input + i, core, s.ffn_input + i, OUTPUT_ROWS_PER_PE * sizeof(BF16));
         }
         rendezvous(FFN_INPUT_READY);
+        clear_consumed(group_core(rank - 1), 10, pe);
+        // All four collectors have finished, so every FFN PE has acquired its attention lane.
+        if (rank == 1) clear_consumed(root, ATTENTION_OUTPUT_READY, pe);
 
         const unsigned first = pe * OUTPUT_ROWS_PER_PE;
         const unsigned output_start = rank / OUTPUT_RANK_STRIDE * OUTPUT_ROWS_PER_CORE + first;
@@ -343,24 +407,31 @@ struct Run {
         project(weight(w.down), s.ffn_input, INTERMEDIATE, first, block, 324, column_boundaries.data());
         for (unsigned j = 0; j < OUTPUT_ROWS_PER_PE; ++j)
             shard[j] = bf(fp(s.after_attention[output_start + j]) + block[j]);
-        const unsigned target = hidden_archive_core(layer);
+        const unsigned lane = output_start / RESIDUAL_LANE_ROWS;
+        const unsigned target = hidden_archive_core(layer, lane);
         auto &archive = scratch(target);
-        write_archive_rows(
+        const bool complete = write_archive_rows(
             s, target, shard, output_start, archive.hidden_archive[layer], archive.hidden_fallback[layer]
         );
+        if (resident() && complete) publish_shard(hidden_slot(layer, lane), PROJECTION_CORES_PER_LANE);
     }
     unsigned layer_root(unsigned layer_id) const { return (4 * layer_id + layer_id % 4) % CORES; }
-    unsigned hidden_archive_core(unsigned layer_id) const {
-        return (layer_root(layer_id) + HIDDEN_ARCHIVE_RANK) % CORES;
+    unsigned hidden_archive_core(unsigned layer_id, unsigned lane) const {
+        return (layer_root(layer_id) + lane * (QKV_CORES / PES) + HIDDEN_ARCHIVE_RANK) % CORES;
     }
     using ArchiveBlock = uint8_t[ARCHIVE_BYTES_PER_BLOCK];
-    void write_archive_rows(
+    bool write_archive_rows(
         Scratch &s, unsigned target, const BF16 *rows, unsigned offset, ArchiveBlock *archive, BF16 *raw
     ) const {
-        auto *packet = s.hidden_packet[pe];
+        auto *packet = s.output_packet[pe];
         if (!hidden_packet::encode_archive(rows, packet))
             move(core, rows, target, raw + offset, OUTPUT_ROWS_PER_PE * sizeof(BF16));
-        move(core, packet, target, archive[offset / OUTPUT_ROWS_PER_PE], ARCHIVE_BYTES_PER_BLOCK);
+        const unsigned slot = ready_slot(OUTPUT_PACKET_READY);
+        if (!publish_shard(slot, PES)) return false;
+        const unsigned first_block = (offset / OUTPUT_ROWS_PER_CORE) * PES;
+        move(core, s.output_packet, target, archive[first_block], sizeof(s.output_packet));
+        clear_slot(slot);
+        return true;
     }
     void read_archive_lane(Scratch &s, unsigned source, const ArchiveBlock *archive, const BF16 *raw, BF16 *out) const {
         constexpr unsigned lane = HIDDEN / PES;
@@ -374,11 +445,82 @@ struct Run {
         }
     }
     void receive_layer_hidden(Scratch &s, unsigned source_layer) const {
-        const unsigned source = hidden_archive_core(source_layer);
+        const unsigned source = hidden_archive_core(source_layer, pe);
         const auto &archive = scratch(source);
         read_archive_lane(
             s, source, archive.hidden_archive[source_layer], archive.hidden_fallback[source_layer], s.hidden
         );
+    }
+    void project_qkv(Scratch &s) const {
+        parallel_norm(s, s.hidden, w.pre_norm, 0);
+        rendezvous(3);
+        qkv(s);
+    }
+    Run for_stage(unsigned target, unsigned stage) const {
+        const unsigned target_root = layer_root(target);
+        const unsigned target_rank = (core + CORES - target_root) % CORES;
+        return {
+            meta,
+            kv,
+            sync_ready,
+            target,
+            stage,
+            mode,
+            token,
+            pos,
+            core,
+            pe,
+            meta.layers[target],
+            target_root,
+            target_rank,
+            target_rank / PES,
+            target_rank % PES,
+            end_layer
+        };
+    }
+    void next_attention(Scratch &s) const {
+        const unsigned next_layer = layer + 1;
+        const Run next = for_stage(next_layer, QKV);
+        if (next.rank >= QKV_CORES) return;
+        const unsigned head_ready = next.head_slot(next_layer, next.group, QKV_HEAD_READY);
+        const auto qkv_begin = qwen_trace::begin();
+        next.wait_shards(next.hidden_slot(layer, pe), PROJECTION_CORES_PER_LANE);
+        next.receive_layer_hidden(s, layer);
+        next.project_qkv(s);
+        next.publish_shard(head_ready, PES * PES);
+        qwen_trace::stage(qkv_begin, next_layer, QKV, core, pe);
+        if (next.quarter == 0) {
+            const auto attention_begin = qwen_trace::begin();
+            const Run attention_run = for_stage(next_layer, ATTENTION);
+            attention_run.wait_shards(head_ready, PES * PES);
+            attention_run.attention(s);
+            attention_run.publish_shard(next.head_slot(next_layer, next.group, CONTEXT_HEAD_READY), PES);
+            qwen_trace::stage(attention_begin, next_layer, ATTENTION, core, pe);
+        }
+    }
+    void clear_decoder_words() const {
+        for (unsigned ended = meta.initial_layer; ended < layer; ++ended) {
+            const Run next = for_stage(ended + 1, VOCAB);
+            if (next.rank == 0) {
+                clear_slot(collector_slot(ended, pe));
+                clear_slot(hidden_slot(ended, pe));
+            }
+            if (next.rank < QKV_CORES && next.quarter == 0 && pe == (next.layer + next.group) % PES) {
+                clear_slot(head_slot(next.layer, next.group, QKV_HEAD_READY));
+                clear_slot(head_slot(next.layer, next.group, CONTEXT_HEAD_READY));
+            }
+        }
+    }
+    void decode() const {
+        auto &s = scratch(core);
+        for (unsigned current = layer; current < end_layer; ++current) {
+            const Run stage = for_stage(current, O_FFN_DOWN);
+            const auto begin = qwen_trace::begin();
+            stage.dispatch();
+            qwen_trace::stage(begin, current, O_FFN_DOWN, core, pe);
+            if (stage.has_next_layer()) stage.next_attention(s);
+        }
+        for_stage(end_layer - 1, VOCAB).finish_decoder(s);
     }
     void gate_up(Scratch &s) const {
         float gate[32], up[32];
@@ -409,6 +551,83 @@ struct Run {
         }
         s.candidate[pe] = best;
     }
+    void project_vocab(Scratch &s) const {
+        if (resident()) wait_shards(hidden_slot(layer, pe), PROJECTION_CORES_PER_LANE);
+        receive_layer_hidden(s, layer);
+        parallel_norm(s, s.hidden, meta.final_norm, 2);
+        rendezvous(5);
+        if (resident()) clear_decoder_words();
+        if (rank == 0) clear_slot(collector_slot(layer, pe));
+        vocab(s);
+    }
+    void local_best(Scratch &s) const {
+        for (unsigned p = 0; p < PES; ++p) {
+            clear_consumed(2, p);
+            clear_consumed(5, p);
+        }
+        auto best = s.candidate[0];
+        for (unsigned p = 1; p < PES; ++p)
+            if (better(s.candidate[p], best)) best = s.candidate[p];
+        s.best = best;
+    }
+    static constexpr uint64_t CANDIDATE_ID_MASK = (1ULL << CANDIDATE_ID_BITS) - 1;
+    static void pack_candidate(Scratch &s) {
+        const uint64_t id = s.best.id == INT32_MAX ? CANDIDATE_ID_MASK : static_cast<uint64_t>(s.best.id);
+        const uint64_t packed = (id << 16) | bf(s.best.score);
+        for (unsigned i = 0; i < CANDIDATE_BYTES; ++i)
+            s.best_packet[i] = static_cast<uint8_t>(packed >> (i * 8));
+    }
+    Scratch::Candidate candidate_from(unsigned c) const {
+        if (!resident()) {
+            Scratch::Candidate candidate;
+            pull(c, &scratch(c).best, &candidate, sizeof(candidate));
+            return candidate;
+        }
+        uint8_t packet[CANDIDATE_BYTES];
+        pull(c, scratch(c).best_packet, packet, sizeof(packet));
+        uint64_t packed = 0;
+        for (unsigned i = 0; i < CANDIDATE_BYTES; ++i)
+            packed |= uint64_t(packet[i]) << (i * 8);
+        const uint64_t id = packed >> 16;
+        return {fp(static_cast<BF16>(packed)), id == CANDIDATE_ID_MASK ? INT32_MAX : static_cast<int32_t>(id)};
+    }
+    void select_token(Scratch &s) const {
+        auto best = s.best;
+        for (unsigned c = 0; c < CORES; ++c) {
+            if (c == core) continue;
+            const auto candidate = candidate_from(c);
+            if (better(candidate, best)) best = candidate;
+        }
+        s.best = best;
+    }
+    void finish_decoder(Scratch &s) const {
+        const auto vocab_begin = qwen_trace::begin();
+        project_vocab(s);
+        qwen_trace::stage(vocab_begin, layer, VOCAB, core, pe);
+
+        const Run local = for_stage(layer, LOCAL_BEST);
+        const unsigned local_done = local.ready_slot(VOCAB_PE_DONE);
+        const unsigned all_done = ((layer * SYNC_ROLES + VOCAB_CORE_DONE) * CORES + root) * PES;
+        const auto local_begin = qwen_trace::begin();
+        if (local.publish_shard(local_done, PES)) {
+            local.local_best(s);
+            pack_candidate(s);
+            local.clear_slot(local_done);
+            local.publish_shard(all_done, CORES);
+        }
+        qwen_trace::stage(local_begin, layer, LOCAL_BEST, core, pe);
+
+        if (rank == 0 && pe == root % PES) {
+            const Run greedy = for_stage(layer, GREEDY);
+            const auto begin = qwen_trace::begin();
+            greedy.wait_shards(all_done, CORES);
+            greedy.select_token(s);
+            for (unsigned lane = 0; lane < PES; ++lane)
+                greedy.clear_slot(hidden_slot(layer, lane));
+            greedy.clear_slot(all_done);
+            qwen_trace::stage(begin, layer, GREEDY, core, pe);
+        }
+    }
     void dispatch() const {
         auto &s = scratch(core);
         switch (phase) {
@@ -416,66 +635,46 @@ struct Run {
             embed();
             break;
         case QKV:
-            if (layer != meta.initial_layer) receive_layer_hidden(s, layer - 1);
-            parallel_norm(s, s.hidden, w.pre_norm, 0);
-            rendezvous(3);
-            qkv(s);
+            if (layer != meta.initial_layer) {
+                if (rank == 0) clear_slot(collector_slot(layer - 1, pe));
+                receive_layer_hidden(s, layer - 1);
+            }
+            project_qkv(s);
             break;
         case ATTENTION:
             attention(s);
             break;
-        case O_PROJECT:
-            for (unsigned offset = 0; offset < OUTPUT_RANK_STRIDE; ++offset) {
-                clear_consumed(group_core(rank + offset), 0, pe);
-                clear_consumed(group_core(rank + offset), 3, pe);
+        case O_FFN_DOWN: {
+            if (owns_output_rows(rank)) {
+                output_project(s);
+                for (unsigned offset = 0; offset < OUTPUT_RANK_STRIDE; ++offset) {
+                    clear_consumed(group_core(rank + offset), 0, pe);
+                    clear_consumed(group_core(rank + offset), 3, pe);
+                }
+                if (quarter == 0)
+                    for (unsigned role = 6; role < 10; ++role)
+                        clear_consumed(role, pe);
             }
-            if (quarter == 0)
-                for (unsigned role = 6; role < 10; ++role)
-                    clear_consumed(role, pe);
-            output_project(s);
-            break;
-        case FFN:
-            if (owns_output_rows(rank)) clear_consumed(10, pe);
             if (owns_down_rows(rank)) clear_consumed(FFN_INPUT_READY, pe);
-            read_archive_lane(
-                s, root, scratch(root).attention_archive, scratch(root).attention_fallback, s.after_attention
-            );
+            wait_shards(attention_slot(pe), ATTENTION_LANE_SHARDS);
+            const unsigned source = attention_owner(pe);
+            const auto &archive = scratch(source);
+            read_archive_lane(s, source, archive.attention_archive, archive.attention_fallback, s.after_attention);
             parallel_norm(s, s.after_attention, w.post_norm, 1);
             rendezvous(4);
             gate_up(s);
             export_ffn(s);
+            if (owns_down_rows(rank)) down_project(s);
             break;
-        case DOWN_PROJECT:
-            down_project(s);
-            break;
+        }
         case VOCAB:
-            receive_layer_hidden(s, layer);
-            parallel_norm(s, s.hidden, meta.final_norm, 2);
-            rendezvous(5);
-            vocab(s);
+            project_vocab(s);
             break;
         case LOCAL_BEST:
-            if (pe == 0) {
-                for (unsigned p = 0; p < PES; ++p) {
-                    clear_consumed(2, p);
-                    clear_consumed(5, p);
-                }
-                auto best = s.candidate[0];
-                for (unsigned p = 1; p < PES; ++p)
-                    if (better(s.candidate[p], best)) best = s.candidate[p];
-                s.best = best;
-            }
+            if (pe == 0) local_best(s);
             break;
         case GREEDY:
-            if (core == root && pe == 0) {
-                auto best = s.best;
-                for (unsigned c = 0; c < CORES; ++c) {
-                    Scratch::Candidate candidate;
-                    pull(c, &scratch(c).best, &candidate, sizeof(candidate));
-                    if (better(candidate, best)) best = candidate;
-                }
-                s.best = best;
-            }
+            if (core == root && pe == 0) select_token(s);
             break;
         }
     }
@@ -490,7 +689,8 @@ extern "C" void kernel_entry(int64_t *args) {
     const unsigned root = (4 * layer + layer % 4) % CORES, rank = (core + CORES - root) % CORES;
     auto sync = get_kernel_sync_region(args);
     const uint64_t ready = sync.at(SYNC_READY_OFFSET, SYNC_BYTES - SYNC_READY_OFFSET, alignof(uint32_t));
-    Run{m,
+    const Run run{
+        m,
         reinterpret_cast<BF16 *>(args[0]),
         reinterpret_cast<uint32_t *>(ready),
         layer,
@@ -504,6 +704,9 @@ extern "C" void kernel_entry(int64_t *args) {
         root,
         rank,
         rank / 4,
-        rank % 4}
-        .dispatch();
+        rank % 4,
+        static_cast<unsigned>(args[7])
+    };
+    if (run.phase == O_FFN_DOWN && run.resident()) run.decode();
+    else run.dispatch();
 }

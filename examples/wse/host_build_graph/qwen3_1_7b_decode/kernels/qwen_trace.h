@@ -78,4 +78,16 @@ sync(uint64_t begin_ns, int layer, int stage, int core, int pe, uint64_t offset,
         throw std::runtime_error("Cannot write Qwen synchronization record");
     }
 }
+
+inline void stage(uint64_t begin_ns, int layer, int phase, int core, int pe) {
+    if (!begin_ns) return;
+    const uint64_t end_ns = now_ns();
+    thread_local LaneFile lane;
+    if (std::fprintf(
+            lane.open(core, pe, "stage"), "%" PRIu64 "\t%" PRIu64 "\t%d\t%d\t%d\t%d\n", begin_ns, end_ns, layer, phase,
+            core, pe
+        ) < 0) {
+        throw std::runtime_error("Cannot write Qwen stage record");
+    }
+}
 }  // namespace qwen_trace

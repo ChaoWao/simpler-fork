@@ -252,10 +252,13 @@ def core_placement(layout, abi, hw, reserve):
     return cores
 
 
-def calendars(run, cores, layout, hw, reserve):
+def calendars(run, cores, layout, hw, reserve, resident=False, tail=False):
     counts = Counter()
     words_used = set()
-    task_layers = {row["task_id"]: row["layer"] for row in read(run / "phase_names.json")}
+    plan = read(run / "phase_names.json")
+    task_layers = {row["task_id"]: row["layer"] for row in plan}
+    decode = [row["task_id"] for row in plan if row["name"] == "DECODE"]
+    require(len(decode) == int(resident), "Resident decoder task count")
     layer_rows = Counter()
     sram = read(run / "wse_sram.json")
     cal = read(run / "calendar.json")
@@ -310,12 +313,15 @@ def calendars(run, cores, layout, hw, reserve):
             cores[cid]["peak_runtime_used"] = used
         require(len(cal["pes"][cid]) == hw["pe_per_core"], "Calendar PE count")
         for pid, rows in enumerate(cal["pes"][cid]):
+            if resident and cid < len(cores):
+                require(sum(row["task"] == decode[0] for row in rows) == 1, "Resident decoder PE placement")
             for row in rows:
                 require((row["core_id"], row["pe_id"]) == (cid, pid), "Calendar issuer")
                 require(all(by_offset.get(w["offset"]) == w for w in row["sync_waits"]), "Undeclared calendar wait")
                 layer_rows[task_layers[row["task"]]] += 1
             pe_rows += len(rows)
-    require(set(layer_rows) == set(range(28)), "Expected calendar rows for 28 layers")
+    expected_layers = {0} if tail else {0, 27} if resident else set(range(28))
+    require(set(layer_rows) == expected_layers, "Unexpected calendar layer anchors")
     return {
         "layers": [{"layer": layer, "pe_calendar_rows": rows} for layer, rows in sorted(layer_rows.items())],
         "submissions": 1,
@@ -328,41 +334,112 @@ def calendars(run, cores, layout, hw, reserve):
     }
 
 
-def kernel_sync(run, capacity, archive_pull=False):
-    counts = Counter()
-    slots = defaultdict(list)
-    per_layer = Counter()
-    layer_count, core_count, pe_count, width = 28, 36, 4, 4
-    roles, remainder = divmod(capacity, layer_count * core_count * pe_count * width)
-    require(roles > 0 and not remainder, "Invalid static kernel synchronization layout")
-    files = sorted((run / "transfers").glob("sync-core*-pe*.tsv"))
-    require(files, "Kernel sync records missing")
-    for path in files:
-        for line in path.read_text().splitlines():
-            beg, end, layer, stage, core, pe, offset, write, value = map(int, line.split())
-            require(beg <= end and 0 <= pe < pe_count, "Invalid PE synchronization scope")
-            require(path.name == f"sync-core{core}-pe{pe}.tsv", "Kernel sync file and issuer differ")
-            require(0 <= offset < capacity and offset % width == 0, "Kernel synchronization offset out of bounds")
-            core_group, author = divmod(offset // width, pe_count)
-            layer_role, owner = divmod(core_group, core_count)
-            role = layer_role % roles
-            clears_finished_phase = (
-                roles >= 11
-                and write
-                and value == 0
-                and ((stage == 3 and role in (0, 3)) or (stage == 4 and role == 10) or (stage == 7 and role == 12))
-            )
+def archive_lanes(slots, layers, cores, pes, roles, role, coalesced):
+    attention = role == 13
+    shards = (16 // pes if coalesced else 16) if attention else cores // pes
+    for layer in range(layers):
+        root = (4 * layer + layer % 4) % cores
+        consumer_cores = range(cores) if attention else ((root + rank) % cores for rank in range(1, 32, 2))
+        consumers = set(consumer_cores)
+        reset_layer = min(layer + 1, layers - 1)
+        reset_core = (root + 1) % cores if attention else (4 * reset_layer + reset_layer % 4) % cores
+        for lane in range(pes):
+            offset = ((layer * roles + role) * cores + root) * pes * 4 + lane * 4
+            rows = slots.pop(offset, [])
+            writes = [(a, value) for a, _, _, pe, store, value in rows if store and value]
+            reads = [(b, core, pe, value) for _, b, core, pe, store, value in rows if not store]
+            clears = [(a, core, pe) for a, _, core, pe, store, value in rows if store and not value]
+            require(sorted(value for _, value in writes) == list(range(1, shards + 1)), "Archive lane publications")
+            require(len(clears) == 1 and clears[0][1:] == (reset_core, lane), "Archive lane reset")
             require(
-                layer_role // roles == layer and (owner == core or clears_finished_phase),
-                "Kernel word accessed by wrong layer or Core",
+                len(reads) == len(consumers)
+                and {(core, pe, value) for _, core, pe, value in reads} == {(core, lane, shards) for core in consumers},
+                "Archive lane consumers",
             )
-            require(write in (0, 1) and value in (0, 1) and (write or value), "Unexpected synchronization value")
-            if write and value:
-                require(author == pe, "Ready word published by wrong PE")
-            slots[offset].append((beg, end, pe, write, value))
-            per_layer[layer] += 1
-            counts["publish" if write and value else "clear" if write else "successful_acquire"] += 1
-    require(set(per_layer) == set(range(layer_count)), "Missing kernel sync layer")
+            last_publish = max(a for a, _ in writes)
+            require(all(last_publish <= b <= clears[0][0] for b, _, _, _ in reads), "Archive lane lifetime")
+
+
+def output_packet_lifetimes(slots, layers, cores, pes, roles):
+    for layer in range(layers):
+        root = (4 * layer + layer % 4) % cores
+        for rank in range(32):
+            core = (root + rank) % cores
+            offset = ((layer * roles + 15) * cores + core) * pes * 4
+            records = slots.pop(offset, [])
+            stores = [row for row in records if row[-1]]
+            resets = [row for row in records if not row[-1]]
+            require(
+                sorted(row[-1] for row in stores) == list(range(1, pes + 1))
+                and {row[3] for row in stores} == set(range(pes)),
+                "Output packet publishers",
+            )
+            last = next(row for row in stores if row[-1] == pes)
+            require(len(resets) == 1 and resets[0][3] == last[3] and last[1] <= resets[0][0], "Output packet reset")
+
+
+def cross_layer_lifetimes(slots, layers, cores, pes, roles, resident, tail):
+    def check(offset, count, consumers):
+        rows = slots.pop(offset, [])
+        writes = [(a, value) for a, _, _, _, store, value in rows if store and value]
+        reads = [(b, value) for _, b, _, _, store, value in rows if not store]
+        clears = [a for a, _, _, _, store, value in rows if store and not value]
+        require(sorted(value for _, value in writes) == list(range(1, count + 1)), "Cross-layer publications")
+        require(len(clears) == 1 and len(reads) == consumers, "Cross-layer consumers or reset")
+        last = max(a for a, _ in writes)
+        require(all(last <= b <= clears[0] and value == count for b, value in reads), "Cross-layer lifetime")
+
+    for layer in range(1, layers):
+        previous = layer - 1
+        previous_root = (4 * previous + previous % 4) % cores
+        root = (4 * layer + layer % 4) % cores
+        for lane in range(pes):
+            offset = ((previous * roles + 16) * cores + previous_root) * pes * 4 + lane * 4
+            check(offset, 4, 32)
+        for head in range(8):
+            leader = (root + head * pes) % cores
+            offset = ((layer * roles + 17) * cores + leader) * pes * 4
+            check(offset, pes * pes, pes)
+            if resident:
+                offset = ((layer * roles + 18) * cores + leader) * pes * 4
+                check(offset, pes, 16)
+    if tail:
+        layer = layers - 1
+        root = (4 * layer + layer % 4) % cores
+        for lane in range(pes):
+            check(((layer * roles + 16) * cores + root) * pes * 4 + lane * 4, 4, cores)
+        for core in range(cores):
+            check(((layer * roles + 19) * cores + core) * pes * 4, pes, 0)
+        check(((layer * roles + 20) * cores + root) * pes * 4, cores, 1)
+
+
+def pipeline_signal_scope(word_layer, role, write, value, resident, tail):
+    clear = write and not value
+    if tail and word_layer == 27:
+        if role == 16:
+            return word_layer, 6 if clear else 3 if write else 4
+        if role == 19:
+            return word_layer, 5
+        if role == 20:
+            return word_layer, 5 if write and value else 6
+    if resident and clear:
+        return 27, 4
+    if role == 16:
+        return word_layer + (clear or not write), 3 if write else 1
+    if role == 18:
+        return word_layer, 2 if write else 3
+    return word_layer, 3 if clear else 1 if write else 2
+
+
+def collector_signal_scope(word_layer, write, value, pipeline, resident):
+    if not write or value:
+        return word_layer, 3
+    if resident or word_layer == 27:
+        return 27, 4
+    return word_layer + 1, 3 if pipeline else 1
+
+
+def binary_word_lifetimes(slots, width, pe_count, core_count, roles, archive_pull):
     for offset, events in slots.items():
         layer_role, owner = divmod(offset // (width * pe_count), core_count)
         publish = [a for a, _, _, write, val in events if write and val]
@@ -378,10 +455,105 @@ def kernel_sync(run, capacity, archive_pull=False):
             )
         else:
             require(all(publish[0] <= end <= clear[0] for end, _ in reads), "Kernel word reused before all consumers")
+
+
+def kernel_sync(
+    run,
+    capacity,
+    archive_pull=False,
+    lane_archive=False,
+    down_fused=False,
+    coalesced=False,
+    pipeline=False,
+    resident=False,
+    tail=False,
+):
+    counts = Counter()
+    slots = defaultdict(list)
+    lane_slots = defaultdict(list)
+    per_layer = Counter()
+    layer_count, core_count, pe_count, width = 28, 36, 4, 4
+    roles, remainder = divmod(capacity, layer_count * core_count * pe_count * width)
+    require(roles > 0 and not remainder, "Invalid static kernel synchronization layout")
+    files = sorted((run / "transfers").glob("sync-core*-pe*.tsv"))
+    require(files, "Kernel sync records missing")
+    for path in files:
+        for line in path.read_text().splitlines():
+            beg, end, layer, stage, core, pe, offset, write, value = map(int, line.split())
+            require(beg <= end and 0 <= pe < pe_count, "Invalid PE synchronization scope")
+            require(path.name == f"sync-core{core}-pe{pe}.tsv", "Kernel sync file and issuer differ")
+            require(0 <= offset < capacity and offset % width == 0, "Kernel synchronization offset out of bounds")
+            core_group, author = divmod(offset // width, pe_count)
+            layer_role, owner = divmod(core_group, core_count)
+            role = layer_role % roles
+            word_layer = layer_role // roles
+            require(write in (0, 1) and (write or value), "Unexpected synchronization operation")
+            per_layer[layer] += 1
+            counts["publish" if write and value else "clear" if write else "successful_acquire"] += 1
+            if pipeline and role >= 16:
+                require(
+                    (layer, stage) == pipeline_signal_scope(word_layer, role, write, value, resident, tail),
+                    "Cross-layer word outside its stage",
+                )
+                lane_slots[offset].append((beg, end, core, pe, write, value))
+                continue
+            if coalesced and role == 15:
+                require(
+                    word_layer == layer and owner == core and author == 0 and stage == 3 and write,
+                    "Output packet word accessed by wrong layer, stage or Core",
+                )
+                lane_slots[offset].append((beg, end, core, pe, write, value))
+                continue
+            if down_fused and role == 14:
+                require(
+                    (layer, stage) == collector_signal_scope(word_layer, write, value, pipeline, resident),
+                    "FFN collector word accessed by wrong layer or stage",
+                )
+                lane_slots[offset].append((beg, end, core, pe, write, value))
+                continue
+            if lane_archive and role == 13:
+                require(
+                    word_layer == layer and stage == (4 if not down_fused and write and not value else 3),
+                    "Attention lane word accessed by wrong layer or stage",
+                )
+                lane_slots[offset].append((beg, end, core, pe, write, value))
+                continue
+            clears_finished_phase = (
+                roles >= 11
+                and write
+                and value == 0
+                and (
+                    (stage == 3 and role in (0, 3))
+                    or (stage == (3 if down_fused else 4) and role == 10)
+                    or (stage == 7 and role == 12)
+                )
+            )
+            if lane_archive and role == 10 and clears_finished_phase:
+                require(owner == (core - 1) % core_count, "Down projection reset the wrong output projection word")
+            require(
+                word_layer == layer and (owner == core or clears_finished_phase),
+                "Kernel word accessed by wrong layer or Core",
+            )
+            require(value in (0, 1), "Unexpected synchronization value")
+            if write and value:
+                require(author == pe, "Ready word published by wrong PE")
+            slots[offset].append((beg, end, pe, write, value))
+    require(set(per_layer) == set(range(layer_count)), "Missing kernel sync layer")
+    binary_word_lifetimes(slots, width, pe_count, core_count, roles, archive_pull)
+    observed = slots.keys() | lane_slots.keys()
+    if lane_archive:
+        archive_lanes(lane_slots, layer_count, core_count, pe_count, roles, 13, coalesced)
+    if down_fused:
+        archive_lanes(lane_slots, layer_count, core_count, pe_count, roles, 14, coalesced)
+    if coalesced:
+        output_packet_lifetimes(lane_slots, layer_count, core_count, pe_count, roles)
+    if pipeline:
+        cross_layer_lifetimes(lane_slots, layer_count, core_count, pe_count, roles, resident, tail)
+    require(not lane_slots, "Unexpected archive lane word")
     return {
         "range": [0, capacity],
-        "observed_distinct_words": len(slots),
-        "observed_max_end": max(slots) + 4,
+        "observed_distinct_words": len(observed),
+        "observed_max_end": max(observed) + width,
         "completed_operations": dict(counts),
         "operations_per_layer": dict(sorted(per_layer.items())),
     }
@@ -409,8 +581,20 @@ def audit(run, model, reference, spec):
         "Global KV coverage",
     )
     require(kv["axes"] == ["layer", "head", "key_or_value", "time", "dim"], "Global KV layout")
-    calendar = calendars(run, cores, layout, hw, reserve)
-    sync = kernel_sync(run, abi["sync_bytes"], manifest.get("hidden_input") == "compact_archive_pull")
+    resident = manifest.get("resident_decoder", False)
+    tail = manifest.get("resident_tail", False)
+    calendar = calendars(run, cores, layout, hw, reserve, resident, tail)
+    sync = kernel_sync(
+        run,
+        abi["sync_bytes"],
+        archive_pull=manifest.get("hidden_input") == "compact_archive_pull",
+        lane_archive=manifest.get("attention_residual") == "lane_archive_pull",
+        down_fused=manifest.get("down_within_ffn", False),
+        coalesced=any(field["name"] == "output_packet" for field in layout["scratch"]),
+        pipeline=manifest.get("cross_layer_pipeline", False),
+        resident=resident,
+        tail=tail,
+    )
     require(sync["range"][1] <= hw["kernel_sync_sram_bytes"], "Application and calendar sync overlap")
     return {
         "passed": True,
@@ -444,7 +628,7 @@ def main():
     args = parser.parse_args()
     result = audit(args.run, args.model, args.reference, args.spec)
     args.output.write_text(json.dumps(result, indent=2) + "\n")
-    print(f"Verified {result['local_sram']['core_count']} cores and {len(result['calendar']['layers'])} calendars")
+    print(f"Verified {result['local_sram']['core_count']} cores and {result['calendar']['pe_calendar_rows']} PE rows")
 
 
 if __name__ == "__main__":

@@ -21,20 +21,16 @@ bool assigned(unsigned phase, unsigned core, unsigned root, unsigned token, unsi
     const unsigned rank = (core + CORES - root) % CORES;
     switch (phase) {
     case EMBED: {
-        constexpr unsigned vocab_tiles = 151936 / 32;
+        constexpr unsigned vocab_tiles = VOCAB_SIZE / 32;
         return token / 32 >= vocab_tiles * core / CORES && token / 32 < vocab_tiles * (core + 1) / CORES;
     }
     case QKV:
         return rank / PES == head;
-    case O_PROJECT:
-        return owns_output_rows(rank);
-    case DOWN_PROJECT:
-        return owns_down_rows(rank);
     case ATTENTION:
         return rank == head * PES;
     case GREEDY:
         return core == root;
-    case FFN:
+    case O_FFN_DOWN:
     case VOCAB:
     case LOCAL_BEST:
         return true;
@@ -45,7 +41,7 @@ bool assigned(unsigned phase, unsigned core, unsigned root, unsigned token, unsi
 
 TaskId submit_phase(
     const ChipTaskArgs &a, unsigned layer, unsigned phase, unsigned head, const TaskId *predecessors,
-    unsigned predecessor_count
+    unsigned predecessor_count, unsigned end_layer
 ) {
     const unsigned root = (4 * layer + layer % 4) % CORES;
     const unsigned token = a.scalar(3);
@@ -55,8 +51,7 @@ TaskId submit_phase(
         if (assigned(phase, core, root, token, head)) launch.placement.emplace_back(core);
     auto blocks = std::make_unique<CoreTaskArgs[]>(launch.placement.size());
 
-    // The caller supplies both static memory windows. Explicit edges order each
-    // producer and consumer, including the next layer's QKV.
+    // The caller supplies static memory windows. The full decoder includes vocabulary projection and selection.
     for (size_t i = 0; i < launch.placement.size(); ++i) {
         const auto core = launch.placement[i].core_id;
         auto &block = blocks[i];
@@ -67,6 +62,7 @@ TaskId submit_phase(
         block.add_scalar(2);
         block.add_scalar(token);
         block.add_scalar(a.scalar(4));
+        block.add_scalar(end_layer);
         launch.block_args.push_back(&block);
     }
     CoreTaskArgs group;
@@ -89,23 +85,21 @@ extern "C" void aicpu_orchestration_entry(const ChipTaskArgs &a) {
         throw std::invalid_argument("invalid Qwen TP36 placement or stage range");
     std::array<TaskId, KV_HEADS> previous{};
     unsigned predecessor_count = 0;
-    for (int64_t layer = start_layer; layer < end_layer; ++layer) {
-        const int64_t begin = layer == start_layer ? first : QKV;
-        const int64_t end = layer == end_layer - 1 ? stop : DOWN_PROJECT + 1;
-        for (int64_t phase = begin; phase < end; ++phase) {
-            std::array<TaskId, KV_HEADS> submitted{};
-            if (phase == QKV || phase == ATTENTION) {
-                const bool match_head = phase == ATTENTION && predecessor_count == KV_HEADS;
-                for (unsigned head = 0; head < KV_HEADS; ++head) {
-                    const TaskId *waits = previous.data() + (match_head ? head : 0);
-                    submitted[head] = submit_phase(a, layer, phase, head, waits, match_head ? 1 : predecessor_count);
-                }
-                predecessor_count = KV_HEADS;
-            } else {
-                submitted[0] = submit_phase(a, layer, phase, 0, previous.data(), predecessor_count);
-                predecessor_count = 1;
+    const int64_t end = end_layer > start_layer + 1 ? O_FFN_DOWN + 1 : stop;
+    for (int64_t phase = first; phase < end; ++phase) {
+        std::array<TaskId, KV_HEADS> submitted{};
+        if (phase == QKV || phase == ATTENTION) {
+            const bool match_head = phase == ATTENTION && predecessor_count == KV_HEADS;
+            for (unsigned head = 0; head < KV_HEADS; ++head) {
+                const TaskId *waits = previous.data() + (match_head ? head : 0);
+                submitted[head] =
+                    submit_phase(a, start_layer, phase, head, waits, match_head ? 1 : predecessor_count, end_layer);
             }
-            previous = submitted;
+            predecessor_count = KV_HEADS;
+        } else {
+            submitted[0] = submit_phase(a, start_layer, phase, 0, previous.data(), predecessor_count, end_layer);
+            predecessor_count = 1;
         }
+        previous = submitted;
     }
 }

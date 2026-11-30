@@ -24,7 +24,7 @@ constexpr unsigned MAX_FFN = 192;
 constexpr unsigned INTERMEDIATE = 6144;
 constexpr unsigned MAX_VOCAB = 4224;
 constexpr unsigned SYNC_READY_OFFSET = 0;
-constexpr unsigned SYNC_ROLES = 13;
+constexpr unsigned SYNC_ROLES = 21;
 constexpr unsigned SYNC_BYTES = SYNC_READY_OFFSET + LAYERS * SYNC_ROLES * CORES * PES * sizeof(uint32_t);
 constexpr unsigned METADATA_BYTES = 8192;
 constexpr uint64_t SCRATCH_OFFSET = 96ULL << 20;
@@ -35,16 +35,32 @@ constexpr unsigned OUTPUT_ROWS_PER_CORE = PES * OUTPUT_ROWS_PER_PE;
 constexpr unsigned OUTPUT_RANK_STRIDE = QKV_CORES / (HIDDEN / OUTPUT_ROWS_PER_CORE);
 constexpr unsigned ARCHIVE_BYTES_PER_BLOCK = 49;
 constexpr unsigned CONTEXT_ARCHIVE_BYTES_PER_BLOCK = 53;
-constexpr unsigned FFN_ARCHIVE_BYTES_PER_BLOCK = 57;
+constexpr unsigned CONTEXT_EXCEPTIONS = 2;
+constexpr unsigned CONTEXT_PACKET_BYTES_PER_BLOCK = 1 + OUTPUT_ROWS_PER_PE * 3 / 2 + CONTEXT_EXCEPTIONS;
+constexpr unsigned FFN_ARCHIVE_BYTES_PER_BLOCK = 53;
 constexpr unsigned HIDDEN_ARCHIVE_RANK = 5;
+constexpr unsigned RESIDUAL_LANE_ROWS = HIDDEN / PES;
+constexpr unsigned PROJECTION_CORES_PER_LANE = HIDDEN / PES / OUTPUT_ROWS_PER_CORE;
 constexpr unsigned FFN_COLLECTOR_WIDTH = CORES / PES;
 constexpr unsigned FFN_SHARD_READY = 11;
 constexpr unsigned FFN_INPUT_READY = 12;
+constexpr unsigned ATTENTION_OUTPUT_READY = 13;
+constexpr unsigned FFN_COLLECTOR_READY = 14;
+constexpr unsigned OUTPUT_PACKET_READY = 15;
+constexpr unsigned HIDDEN_LANE_READY = 16;
+constexpr unsigned QKV_HEAD_READY = 17;
+constexpr unsigned CONTEXT_HEAD_READY = 18;
+constexpr unsigned VOCAB_PE_DONE = 19;
+constexpr unsigned VOCAB_CORE_DONE = 20;
+constexpr unsigned CANDIDATE_ID_BITS = 18;
+constexpr unsigned CANDIDATE_BYTES = (16 + CANDIDATE_ID_BITS + 7) / 8;
+constexpr unsigned VOCAB_SIZE = 151936;
+static_assert(VOCAB_SIZE < (1u << CANDIDATE_ID_BITS) - 1);
 
 inline bool owns_output_rows(unsigned rank) { return rank < QKV_CORES && rank % OUTPUT_RANK_STRIDE == 0; }
 inline bool owns_down_rows(unsigned rank) { return rank < QKV_CORES && rank % OUTPUT_RANK_STRIDE == 1; }
 
-enum Phase : uint32_t { EMBED, QKV, ATTENTION, O_PROJECT, FFN, DOWN_PROJECT, VOCAB, LOCAL_BEST, GREEDY, PHASE_COUNT };
+enum Phase : uint32_t { EMBED, QKV, ATTENTION, O_FFN_DOWN, VOCAB, LOCAL_BEST, GREEDY, PHASE_COUNT };
 
 // All offsets are bytes relative to the owning Core's local window.
 struct LayerWeights {
@@ -88,6 +104,8 @@ struct alignas(64) Scratch {
     BF16 attention_fallback[HIDDEN];
     uint8_t hidden_archive[LAYERS][HIDDEN / OUTPUT_ROWS_PER_PE][ARCHIVE_BYTES_PER_BLOCK];
     BF16 hidden_fallback[LAYERS][HIDDEN];
+    uint8_t output_packet[PES][ARCHIVE_BYTES_PER_BLOCK];
+    uint8_t best_packet[CANDIDATE_BYTES];
 };
 static_assert(std::is_standard_layout_v<Scratch>);
 static_assert(SCRATCH_OFFSET + sizeof(Scratch) < (100ULL << 20) - (256ULL << 10));

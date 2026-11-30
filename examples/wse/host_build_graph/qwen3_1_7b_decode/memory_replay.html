@@ -89,7 +89,7 @@ const node = endpoint => byId('memory' + (endpoint < 0 ? endpoint : '-' + (endpo
 const format = new Intl.NumberFormat('en-US');
 const hex = offset => '0x' + offset.toString(16);
 const descriptions = {
-  'Context gather': 'The output projection PE reads a BF16 context packet or a raw fallback block from the attention core.',
+  'Context gather': 'The output projection PE reads one head group’s BF16 context from the attention core.',
   'Attention output shard': 'The output projection PE writes completed residual rows to the distribution core.',
   'QKV gather': 'The attention PE reads Q/K/V fragments into its Local SRAM.',
   'Down reduction': 'The down projection PE writes its encoded partial sum to the assigned inbox.',
@@ -103,19 +103,22 @@ const descriptions = {
   'Attention archive shard': 'The output projection PE stores packed residual rows in the attention archive.',
   'Attention archive read': 'An FFN PE reads one contiguous lane from the attention archive.',
   'Hidden fallback read': 'A consumer fetches a raw block whose exponent range exceeds the compact record.',
+  'Candidate gather': 'The selecting PE reads the top vocabulary candidate from another core.',
   'Attention residual broadcast': 'The distribution core delivers the assembled residual to FFN consumers.',
   'completion': 'The runtime publishes the completed producer task in calendar SRAM.',
   'predecessor': 'The consumer PE observes the producer’s completion word.',
 };
 const focus = ['QKV gather', 'Context gather', 'Attention output shard', 'Attention residual broadcast',
   'Attention archive shard', 'Attention archive read',
-  'FFN activation shard', 'FFN input gather', 'FFN output shard', 'Hidden archive read', 'Down reduction'];
+  'FFN activation shard', 'FFN input gather', 'FFN output shard', 'Hidden archive read', 'Down reduction',
+  'Candidate gather'];
 const groups = new Set([...focus, 'Embedding broadcast', 'KV read', 'KV append', 'Hidden broadcast']);
 const slider = byId('slider');
 const jump = byId('jump');
 const deployed = new Map();
 const milestones = [];
 const first = new Map();
+const firstLayer = new Map();
 let index = 0, timer = null, animation = null;
 
 byId('topology').textContent = '28 layers · ' + cores.filter(Boolean).length + ' deployed cores / ' + cores.length + ' simulated cores · 4 PEs per core';
@@ -132,6 +135,10 @@ for (const [offset, record] of rows.entries()) {
     milestones.push(position);
   }
   if (!first.has(key)) first.set(key, position);
+  if (operation === 'kernel') {
+    const layer = record[12]?.[0] ?? plan[task].layer;
+    if (!firstLayer.has(layer)) firstLayer.set(layer, position);
+  }
 }
 slider.max = rows.length;
 jump.add(new Option('Host initial state', 0));
@@ -139,9 +146,8 @@ for (const label of focus) {
   const entry = [...first].find(([key]) => key.endsWith(':' + label));
   if (entry) jump.add(new Option(label, entry[1]));
 }
-for (const layer of new Set(plan.map(task => task.layer))) {
-  const firstTask = plan.find(task => task.layer === layer);
-  jump.add(new Option('Layer ' + layer, first.get(firstTask.task_id + ':Kernel begin')));
+for (const [layer, position] of [...firstLayer].sort(([a], [b]) => a - b)) {
+  jump.add(new Option('Layer ' + layer, position));
 }
 
 function endpointRange(endpoint, offset, size) {
@@ -209,7 +215,7 @@ function render(position) {
   index = Math.max(0, Math.min(rows.length, Number(position)));
   slider.value = index;
   const record = rows[index - 1];
-  const [, , task, type, source, destination, , , , , , operation] = record ?? [];
+  const [, , task, type, source, destination, , , , , , operation, semantic] = record ?? [];
   const category = categories[type];
   const step = plan[task];
   let color = colors.activation;
@@ -228,7 +234,8 @@ function render(position) {
     }
   }
   byId('global').textContent = index >= deployed.get(GLOBAL) ? 'KV deployed' : 'KV waiting for upload';
-  const stage = step ? 'Layer ' + step.layer + ' · T' + task + ' · ' + step.name : 'Deployment';
+  const stage = step ? 'Layer ' + (semantic?.[0] ?? step.layer) + ' · T' + task + ' · ' +
+    (semantic?.[1] ?? step.name) : 'Deployment';
   const head = step?.kv_head === undefined ? '' : ' · KV head ' + step.kv_head;
   byId('position').textContent = format.format(index) + ' / ' + format.format(rows.length) + ' · ' + stage + head;
   byId('event-title').textContent = operation === 'upload' ? 'Host → ' + name(destination) :

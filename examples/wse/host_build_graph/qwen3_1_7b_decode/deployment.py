@@ -21,18 +21,17 @@ VOCAB = 151936
 INTERMEDIATE = 6144
 ARCHIVE_BYTES_PER_BLOCK = 49
 CONTEXT_ARCHIVE_BYTES_PER_BLOCK = 53
-FFN_ARCHIVE_BYTES_PER_BLOCK = 57
+CONTEXT_PACKET_BYTES_PER_BLOCK = 51
+FFN_ARCHIVE_BYTES_PER_BLOCK = 53
 HIDDEN_ARCHIVE_RANK = 5
-SYNC_ROLES = 13
+SYNC_ROLES = 21
 METADATA_BYTES = 8192
 SCRATCH_OFFSET = 96 << 20
 PHASES = (
     "EMBED",
     "QKV",
     "ATTENTION",
-    "O_PROJECT",
-    "FFN",
-    "DOWN_PROJECT",
+    "O_FFN_DOWN",
     "VOCAB",
     "LOCAL_BEST",
     "GREEDY",
@@ -97,6 +96,8 @@ class Scratch(ct.Structure):
             ("attention_fallback", ct.c_uint16 * HIDDEN),
             ("hidden_archive", ct.c_uint8 * (LAYERS * (HIDDEN // 32) * ARCHIVE_BYTES_PER_BLOCK)),
             ("hidden_fallback", ct.c_uint16 * (LAYERS * HIDDEN)),
+            ("output_packet", ct.c_uint8 * (4 * ARCHIVE_BYTES_PER_BLOCK)),
+            ("best_packet", ct.c_uint8 * 5),
         ]
     )
 
@@ -108,8 +109,8 @@ def root_core(layer):
     return (4 * layer + layer % 4) % CORES
 
 
-def hidden_archive_core(layer):
-    return (root_core(layer) + HIDDEN_ARCHIVE_RANK) % CORES
+def hidden_archive_core(layer, lane):
+    return (root_core(layer) + lane * (QKV_CORES // 4) + HIDDEN_ARCHIVE_RANK) % CORES
 
 
 def core_layout(core, checkpoint, sources, bases):

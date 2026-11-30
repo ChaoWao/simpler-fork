@@ -30,10 +30,10 @@ def replay_data(run, trace, core_count):
     categories = []
     records = []
 
-    def append(begin, end, task, category, path, issuer, offsets, size, op):
+    def append(begin, end, task, category, path, issuer, offsets, size, op, stage=None):
         if category not in categories:
             categories.append(category)
-        records.append([end, begin, task, categories.index(category), *path, *issuer, *offsets, size, op])
+        records.append([end, begin, task, categories.index(category), *path, *issuer, *offsets, size, op, stage])
 
     windows = [(item["core_id"], item) for item in layout["cores"]]
     windows.append((GLOBAL, layout["global_kv"]))
@@ -53,6 +53,7 @@ def replay_data(run, trace, core_count):
 
     lanes = {}
     starts = {}
+    inline_starts = {}
     for event in trace["traceEvents"]:
         args = event.get("args", {})
         category = event.get("cat")
@@ -63,6 +64,10 @@ def replay_data(run, trace, core_count):
             task = args["task_id"]
             first = (start, args["core_id"], args["pe_id"])
             starts[task] = min(first, starts.get(task, first))
+        elif category == "qwen.stage" and event["name"].endswith(" · QKV"):
+            layer = args["layer"]
+            first = (start, args["task_id"], args["core_id"], args["pe_id"])
+            inline_starts[layer] = min(first, inline_starts.get(layer, first))
         elif category == "qwen.transfer":
             append(
                 start,
@@ -74,6 +79,7 @@ def replay_data(run, trace, core_count):
                 (args["source_offset"], args["destination_offset"]),
                 args["payload_bytes"],
                 args["operation"],
+                [args["layer"], args["stage"]],
             )
         elif category == "wse.calendar.sync":
             core, pe = lanes[event["tid"]]
@@ -95,6 +101,8 @@ def replay_data(run, trace, core_count):
         raise ValueError("The run calendar and trace must contain the same tasks")
     for task, (start, core, pe) in starts.items():
         append(start, start, task, "Kernel begin", (core, core), (core, pe), (None, None), 0, "kernel")
+    for layer, (start, task, core, pe) in inline_starts.items():
+        append(start, start, task, "QKV begins", (core, core), (core, pe), (None, None), 0, "kernel", [layer, "QKV"])
 
     cores = [None] * core_count
     for core in layout["cores"]:

@@ -75,4 +75,83 @@ inline bool decode_archive(const uint8_t *src, uint16_t *out) {
     }
     return true;
 }
+
+// The high bit selects the four-bit format with four absolute exponents.
+// Both formats occupy 53 bytes, so each collector range is a contiguous copy.
+constexpr unsigned FFN_OUTLIERS = 4;
+constexpr unsigned FFN_BYTES = 1 + ROWS + ROWS / 2 + FFN_OUTLIERS;
+constexpr unsigned FFN_ESCAPE = 15;
+constexpr unsigned FFN_ESCAPE_FORMAT = 128;
+static_assert(FFN_BYTES == 1 + ROWS + ROWS * 5 / 8);
+
+inline unsigned exponent(uint16_t value) { return (value >> 7) & 255u; }
+
+template <unsigned Outliers, bool Tagged = false>
+inline bool encode_escape_archive(const uint16_t *src, uint8_t *out) {
+    unsigned highs[Outliers + 1]{};
+    for (unsigned j = 0; j < ROWS; ++j) {
+        unsigned e = exponent(src[j]);
+        for (auto &high : highs) {
+            if (e <= high) continue;
+            const unsigned previous = high;
+            high = e;
+            e = previous;
+        }
+    }
+    constexpr unsigned span = FFN_ESCAPE - 2;
+    unsigned low = 255;
+    for (unsigned high : highs) {
+        const unsigned first = high - std::min(span, high);
+        if (Tagged && first >= FFN_ESCAPE_FORMAT - 1) continue;
+        unsigned outside = 0;
+        for (unsigned j = 0; j < ROWS; ++j) {
+            if ((src[j] & 0x7fffu) != 0 && exponent(src[j]) - first > span && ++outside > Outliers) break;
+        }
+        if (outside <= Outliers) {
+            low = first;
+            break;
+        }
+    }
+    out[0] = low | (Tagged ? FFN_ESCAPE_FORMAT : 0);
+    std::fill_n(out + 1, ROWS + ROWS / 2 + Outliers, 0);
+    if (low == 255) return false;
+    unsigned exceptions = 0;
+    for (unsigned j = 0; j < ROWS; ++j) {
+        out[1 + j] = ((src[j] >> 8) & 0x80) | (src[j] & 0x7f);
+        if ((src[j] & 0x7fffu) == 0) continue;
+        const unsigned exp = exponent(src[j]);
+        unsigned delta = exp - low;
+        if (delta > span) {
+            delta = FFN_ESCAPE - 1;
+            out[1 + ROWS + ROWS / 2 + exceptions++] = exp;
+        }
+        out[1 + ROWS + j / 2] |= (delta + 1) << (4 * (j % 2));
+    }
+    return true;
+}
+
+template <bool Tagged = false>
+inline bool decode_escape_archive(const uint8_t *src, uint16_t *out) {
+    if (src[0] == 255) return false;
+    const unsigned base = Tagged ? src[0] & (FFN_ESCAPE_FORMAT - 1) : src[0];
+    unsigned exceptions = 0;
+    for (unsigned j = 0; j < ROWS; ++j) {
+        const unsigned delta = (src[1 + ROWS + j / 2] >> (4 * (j % 2))) & 15u;
+        unsigned exp = delta ? base + delta - 1 : 0;
+        if (delta == FFN_ESCAPE) exp = src[1 + ROWS + ROWS / 2 + exceptions++];
+        const unsigned sign_frac = src[1 + j];
+        out[j] = ((sign_frac & 0x80) << 8) | (exp << 7) | (sign_frac & 0x7f);
+    }
+    return true;
+}
+
+inline bool encode_ffn_archive(const uint16_t *src, uint8_t *out) {
+    if (encode_archive<5>(src, out) && out[0] < FFN_ESCAPE_FORMAT) return true;
+    return encode_escape_archive<FFN_OUTLIERS, true>(src, out);
+}
+
+inline bool decode_ffn_archive(const uint8_t *src, uint16_t *out) {
+    if (src[0] < FFN_ESCAPE_FORMAT) return decode_archive<5>(src, out);
+    return decode_escape_archive<true>(src, out);
+}
 }  // namespace qwen::hidden_packet
