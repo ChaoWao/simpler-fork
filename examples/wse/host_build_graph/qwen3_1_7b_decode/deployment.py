@@ -21,10 +21,9 @@ VOCAB = 151936
 INTERMEDIATE = 6144
 ARCHIVE_BYTES_PER_BLOCK = 49
 CONTEXT_ARCHIVE_BYTES_PER_BLOCK = 53
-CONTEXT_PACKET_BYTES_PER_BLOCK = 51
 FFN_ARCHIVE_BYTES_PER_BLOCK = 53
 HIDDEN_ARCHIVE_RANK = 5
-SYNC_ROLES = 21
+SYNC_ROLES = 23
 METADATA_BYTES = 8192
 SCRATCH_OFFSET = 96 << 20
 PHASES = (
@@ -39,6 +38,8 @@ PHASES = (
 KV_BYTES = LAYERS * KV_HEADS * 2 * CONTEXT * HEAD * 2
 QKV_CORES, OUTPUT_ROWS_PER_CORE = 32, 128
 OUTPUT_RANK_STRIDE = QKV_CORES // (HIDDEN // OUTPUT_ROWS_PER_CORE)
+DOWN_ROUND_STEP = 324
+DOWN_ROWS = HIDDEN // 4
 
 
 class LayerWeights(ct.Structure):
@@ -57,6 +58,7 @@ class Metadata(ct.Structure):
         ("final_norm", ct.c_uint64),
         ("layers", LayerWeights * LAYERS),
         ("initial_layer", ct.c_uint64),
+        ("down_cuts", (ct.c_uint32 * 5) * LAYERS),
     ]
 
 
@@ -109,8 +111,31 @@ def root_core(layer):
     return (4 * layer + layer % 4) % CORES
 
 
-def hidden_archive_core(layer, lane):
+def hidden_archive_core(layer, lane, column_groups=False):
+    if column_groups:
+        return (root_core(layer) + 2 * (12 + lane) + 1) % CORES
     return (root_core(layer) + lane * (QKV_CORES // 4) + HIDDEN_ARCHIVE_RANK) % CORES
+
+
+def down_collectors(layer):
+    width = CORES // 4
+    result = []
+    for group in range(4):
+        cores = [(root_core(layer) + 2 * (group * 4 + lane) + 1) % CORES for lane in range(4)]
+        result.append(min((core for core in cores if core // width == group), default=cores[0]))
+    return result
+
+
+def ffn_widths(layer):
+    return [192 if (c - 12 * layer) % CORES < 12 else 160 for c in range(CORES)]
+
+
+def down_column_cuts(layer):
+    widths = ffn_widths(layer)
+    collector_edges = [sum(widths[:core]) for core in (9, 18, 27)]
+    candidates = [[DOWN_ROUND_STEP * (5 * lane - (short < lane)) for lane in range(1, 4)] for short in range(4)]
+    edges = min(candidates, key=lambda cuts: (sum(abs(a - b) for a, b in zip(cuts, collector_edges)), cuts))
+    return [0, *edges, INTERMEDIATE]
 
 
 def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False):
@@ -119,7 +144,7 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False):
     cursor = METADATA_BYTES
     shards = []
 
-    def put(target, field, name, axis=None, low=0, high=0):
+    def put(target, field, name, axis=None, low=0, high=0, columns=None):
         nonlocal cursor
         source = sources[checkpoint[name]].get_slice(name)
         shape = source.get_shape()
@@ -129,12 +154,19 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False):
             if not 0 <= low < high <= shape[axis]:
                 raise ValueError(f"invalid partition of {name}")
             shape[axis] = high - low
+        if columns is not None:
+            if not 0 <= columns[0] < columns[1] <= shape[1]:
+                raise ValueError(f"invalid column partition of {name}")
+            shape[1] = columns[1] - columns[0]
         size = 2
         for dim in shape:
             size *= dim
         cursor = (cursor + 63) // 64 * 64
         setattr(target, field, cursor)
-        shards.append(dict(name=name, axis=axis, low=low, high=high, offset=cursor, bytes=size))
+        record = dict(name=name, axis=axis, low=low, high=high, offset=cursor, bytes=size)
+        if columns is not None:
+            record["columns"] = columns
+        shards.append(record)
         cursor += size
 
     for layer in range(LAYERS):
@@ -167,14 +199,29 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False):
             if role % OUTPUT_RANK_STRIDE == 0:
                 start = role // OUTPUT_RANK_STRIDE * OUTPUT_ROWS_PER_CORE
                 put(weights, "output", attention + "o_proj.weight", 0, start, start + OUTPUT_ROWS_PER_CORE)
-        widths = [192 if (c - 12 * layer) % CORES < 12 else 160 for c in range(CORES)]
+        widths = ffn_widths(layer)
+        meta.down_cuts[layer][:] = down_column_cuts(layer)
         weights.ffn_width = widths[core]
         start = sum(widths[:core])
         for name in ("gate", "up"):
             put(weights, name, prefix + f"mlp.{name}_proj.weight", 0, start, start + widths[core])
         if role < QKV_CORES and role % OUTPUT_RANK_STRIDE == 1:
-            start = role // OUTPUT_RANK_STRIDE * OUTPUT_ROWS_PER_CORE
-            put(weights, "down", prefix + "mlp.down_proj.weight", 0, start, start + OUTPUT_ROWS_PER_CORE)
+            index = role // OUTPUT_RANK_STRIDE
+            if head_owned_qkv:
+                group, lane = divmod(index, 4)
+                cuts = meta.down_cuts[layer]
+                put(
+                    weights,
+                    "down",
+                    prefix + "mlp.down_proj.weight",
+                    0,
+                    lane * DOWN_ROWS,
+                    (lane + 1) * DOWN_ROWS,
+                    (cuts[group], cuts[group + 1]),
+                )
+            else:
+                start = index * OUTPUT_ROWS_PER_CORE
+                put(weights, "down", prefix + "mlp.down_proj.weight", 0, start, start + OUTPUT_ROWS_PER_CORE)
     put(meta, "final_norm", "model.norm.weight")
     meta.vocab_first = VOCAB // 32 * core // CORES * 32
     end = VOCAB // 32 * (core + 1) // CORES * 32
@@ -206,7 +253,11 @@ def upload_weights(worker, windows, model, initial_layer=0, *, head_owned_qkv=Fa
             for shard in shards:
                 data = sources[checkpoint[shard["name"]]].get_slice(shard["name"])
                 axis, lo, hi = shard["axis"], shard["low"], shard["high"]
-                t = data[:] if axis is None else (data[lo:hi] if axis == 0 else data[:, lo:hi])
+                if "columns" in shard:
+                    first, end_col = shard["columns"]
+                    t = data[lo:hi, first:end_col]
+                else:
+                    t = data[:] if axis is None else (data[lo:hi] if axis == 0 else data[:, lo:hi])
                 image.narrow(0, shard["offset"], shard["bytes"]).copy_(t.contiguous().view(torch.uint8).flatten())
             started = time.monotonic_ns()
             worker.copy_to(window, image)

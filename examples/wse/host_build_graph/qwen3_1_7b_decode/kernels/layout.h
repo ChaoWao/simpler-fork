@@ -24,7 +24,7 @@ constexpr unsigned MAX_FFN = 192;
 constexpr unsigned INTERMEDIATE = 6144;
 constexpr unsigned MAX_VOCAB = 4224;
 constexpr unsigned SYNC_READY_OFFSET = 0;
-constexpr unsigned SYNC_ROLES = 21;
+constexpr unsigned SYNC_ROLES = 23;
 constexpr unsigned SYNC_BYTES = SYNC_READY_OFFSET + LAYERS * SYNC_ROLES * CORES * PES * sizeof(uint32_t);
 constexpr unsigned METADATA_BYTES = 8192;
 constexpr uint64_t SCRATCH_OFFSET = 96ULL << 20;
@@ -35,8 +35,6 @@ constexpr unsigned OUTPUT_ROWS_PER_CORE = PES * OUTPUT_ROWS_PER_PE;
 constexpr unsigned OUTPUT_RANK_STRIDE = QKV_CORES / (HIDDEN / OUTPUT_ROWS_PER_CORE);
 constexpr unsigned ARCHIVE_BYTES_PER_BLOCK = 49;
 constexpr unsigned CONTEXT_ARCHIVE_BYTES_PER_BLOCK = 53;
-constexpr unsigned CONTEXT_EXCEPTIONS = 2;
-constexpr unsigned CONTEXT_PACKET_BYTES_PER_BLOCK = 1 + OUTPUT_ROWS_PER_PE * 3 / 2 + CONTEXT_EXCEPTIONS;
 constexpr unsigned FFN_ARCHIVE_BYTES_PER_BLOCK = 53;
 constexpr unsigned HIDDEN_ARCHIVE_RANK = 5;
 constexpr unsigned RESIDUAL_LANE_ROWS = HIDDEN / PES;
@@ -53,6 +51,9 @@ constexpr unsigned QKV_HEAD_READY = 17;
 constexpr unsigned CONTEXT_HEAD_READY = 18;
 constexpr unsigned VOCAB_PE_DONE = 19;
 constexpr unsigned VOCAB_CORE_DONE = 20;
+constexpr unsigned FFN_RANGE_READY = 21;
+constexpr unsigned DOWN_CARRY_READY = 22;
+constexpr unsigned DOWN_ROUND_STEP = 324;
 constexpr unsigned CANDIDATE_ID_BITS = 18;
 constexpr unsigned CANDIDATE_BYTES = (16 + CANDIDATE_ID_BITS + 7) / 8;
 constexpr unsigned VOCAB_SIZE = 151936;
@@ -62,6 +63,8 @@ inline bool owns_output_rows(unsigned rank) { return rank < QKV_CORES && rank % 
 inline bool owns_down_rows(unsigned rank) { return rank < QKV_CORES && rank % OUTPUT_RANK_STRIDE == 1; }
 
 enum Phase : uint32_t { EMBED, QKV, ATTENTION, O_FFN_DOWN, VOCAB, LOCAL_BEST, GREEDY, PHASE_COUNT };
+constexpr unsigned DOWN_LOCAL_COMPUTE = PHASE_COUNT;
+constexpr unsigned DOWN_CHUNK_COMPUTE = DOWN_LOCAL_COMPUTE + 1;
 
 // All offsets are bytes relative to the owning Core's local window.
 struct LayerWeights {
@@ -73,6 +76,7 @@ struct Metadata {
     uint64_t vocab_offset, vocab_first, vocab_count, final_norm;
     LayerWeights layers[LAYERS];
     uint64_t initial_layer;
+    uint32_t down_cuts[LAYERS][PES + 1];
 };
 static_assert(sizeof(Metadata) <= METADATA_BYTES);
 
@@ -81,7 +85,7 @@ using BF16 = uint16_t;
 // Fields persist through their final consumer. PE-private KV pages occupy disjoint slots.
 struct alignas(64) Scratch {
     BF16 hidden[HIDDEN], normalized[HIDDEN], after_attention[HIDDEN];
-    BF16 qkv_fragment[4][32], gathered[4][HEAD], prepared[4][HEAD], context[2][HEAD];
+    BF16 qkv_fragment[4][32], gathered[4][HEAD], prepared[4][HEAD], context[2 * HEAD];
     BF16 output_input[HIDDEN], output_shard[OUTPUT_ROWS_PER_CORE];
     BF16 ffn[MAX_FFN], ffn_input[INTERMEDIATE];
     float scores[2][CONTEXT], weighted[PES][2][HEAD];

@@ -17,12 +17,15 @@ attention and fetches one prepared Q1 from its neighbor.
 
 One decoder task spans all 28 layers. After the initial Attention stage,
 each PE advances inside that task using the readiness words for its inputs.
-Each output-projection PE reads two packed context ranges as their heads
-publish them. Its core begins projection once all four PEs have assembled
-the complete input. Full decode packs each 32-value context block into
-51 bytes with four-bit exponent deltas and two absolute exponent slots.
-Blocks outside that range fall back to the original BF16 values. Single-layer
-diagnostics keep the 53-byte snapshot representation.
+Each output-projection PE reads both of its context packets in one copy.
+The first head group ends its packet at a fixed boundary in its own SRAM.
+The second group writes its packet starting at the same boundary, so no PE
+has to concatenate them. Each group publishes its byte length after the
+copy. An output-projection PE waits for both lengths and reads exactly the
+occupied interval. The two packets preserve all BF16 values, with three-
+or four-bit exponent deltas, literal exponents and raw BF16 fallback.
+The core begins projection after all four PEs have decoded their inputs.
+Single-layer diagnostics use the 53-byte snapshot representation.
 
 The projection adds the residual and sends packed 128-row packets to
 four statically assigned SRAM ranges, one for each FFN PE's input lane.
@@ -36,21 +39,31 @@ the byte length in the lane's synchronization word. Consumers read a single
 packet even when its exponent range requires raw BF16. The four PEs combine
 the partials in lane order before normalizing the input.
 
-Gate/up uses 36 cores and rotates surplus tiles across PEs. Each source core
-writes its encoded activation shard into a fixed slot on its collector.
-The collector PE waits for all nine sources, concatenates the payloads into
-a separate contiguous range on that core and publishes its byte length in the
-same synchronization word. Each Down PE waits for its own collector's packed
-length, fetches the range once into its local panel scratch and decodes it.
-The collectors also own down-projection rows, so they read one range locally.
-The sixteen down-projection cores reuse the decoded inputs across their four
-PEs and compute complete output rows in the original FP32 accumulation order.
+Gate/up uses 36 cores and rotates surplus tiles across PEs. In full decode,
+each PE encodes its own completed activation tiles. The uploader joins those
+records in original tile order and writes the shard into a fixed slot on
+its collector.
+The collector PE waits for all nine producers and stores their activation records
+contiguously. The collector sits on a core in the Down group that consumes most
+of those records. When a core belongs to both groups, it keeps its own upload
+and the main Down fetch local. The collector publishes the byte ranges that
+overlap each Down column group.
+Every group contains four cores with 512 output rows each. The column boundaries
+fall on the 324-column rounding boundaries, and a packed input block that crosses
+a boundary can serve both neighboring groups. Each core fetches only the packed
+blocks it needs. Each PE computes ready K blocks while other inputs arrive.
+The swimlane shows which K blocks each PE computed and which work overlapped the
+remaining input traffic. The FP32 sums are ready before the PE acquires its BF16 carry.
+The partial sums occupy disjoint spans of the vocabulary scratch. Each group's
+four PEs apply the original rounding sequence to its carry and the last PE
+sends the 512 BF16 rows to the next group in one copy.
 
-Both projections assemble each core's four 32-row blocks in one contiguous
+The attention output projection assembles each core's four 32-row blocks in one contiguous
 SRAM interval. The last PE to publish a block sends the 128 rows to the
 lane owner in one copy. Full decode sends raw BF16 shards and encodes the
-combined lane once at its owner. The Down residual owner produces rows
-in the same lane. Single-layer diagnostics use fixed-size compressed shards.
+combined lane once at its owner. Each core in the final Down column group
+owns its complete output lane. It adds the residual and packs the lane locally
+for the next layer. Single-layer diagnostics use row shards and fixed-size compressed packets.
 
 After layer 0, QKV and Attention also run inside the decoder task. Each
 QKV PE begins preparing its input as soon as the four Down packets
@@ -64,10 +77,13 @@ final residual lane as soon as that lane is ready. The last PE on each
 core publishes the core's best candidate. The selecting PE on the layer
 root reads those candidates and resolves equal scores by token ID.
 A candidate uses five bytes for its BF16 score and 18-bit token ID.
-Residual blocks store 32 BF16 values in 49 bytes. Full decode uses variable-length
-Gate/up records that store the original signs and fractions, three- or four-bit
-exponent deltas and literal exponents for outliers. Blocks that do not compress
-are carried inline as raw BF16. The source slots and the packed range both live
+Single-layer residual snapshots store 32 BF16 values in 49 bytes. Full decode
+uses variable-length context, residual and Gate/up records. They store the
+original signs and fractions with three- or four-bit exponent deltas.
+The three-bit format can use four-bit offsets for
+nearby outliers and a dedicated code for a zero exponent. Other outliers use
+literal exponents. Blocks that do not compress are carried inline as raw BF16.
+The source slots and the packed range both live
 inside the existing FFN archive allocation. Single-layer diagnostics use the
 fixed 53-byte FFN archive and raw fallback.
 

@@ -20,6 +20,7 @@
 #include <cstring>
 #include <limits>
 #include <thread>
+#include <utility>
 
 namespace qwen {
 static_assert(FFN_ARCHIVE_BYTES_PER_BLOCK == hidden_packet::FFN_BYTES);
@@ -99,7 +100,7 @@ struct Run {
     BF16 *kv_row(bool value, unsigned index) const {
         return kv + ((((layer * 8 + group) * 2 + value) * CONTEXT + index) * HEAD);
     }
-    unsigned ready_slot(unsigned index) const { return ((layer * SYNC_ROLES + index) * CORES + core) * PES; }
+    unsigned ready_slot(unsigned index) const { return slot_on(index, core); }
     void publish_ready(unsigned index) const {
         const unsigned slot = ready_slot(index) + pe;
         const auto publish = qwen_trace::begin();
@@ -168,11 +169,12 @@ struct Run {
         );
         std::copy_n(s.gemv_store[pe], 32, out);
     }
-    void clear_slot(unsigned slot) const {
+    void store_ready(unsigned slot, unsigned value) const {
         const auto t = qwen_trace::begin();
-        __atomic_store_n(sync_ready + slot, 0u, __ATOMIC_RELEASE);
-        qwen_trace::sync(t, layer, phase, core, pe, SYNC_READY_OFFSET + slot * sizeof(uint32_t), true, 0);
+        __atomic_store_n(sync_ready + slot, value, __ATOMIC_RELEASE);
+        qwen_trace::sync(t, layer, phase, core, pe, SYNC_READY_OFFSET + slot * sizeof(uint32_t), true, value);
     }
+    void clear_slot(unsigned slot) const { store_ready(slot, 0); }
     void clear_consumed(unsigned owner, unsigned index, unsigned producer_pe) const {
         clear_slot(((layer * SYNC_ROLES + index) * CORES + owner) * PES + producer_pe);
     }
@@ -275,19 +277,15 @@ struct Run {
                 float sum = 0;
                 for (unsigned p = 0; p < PES; ++p)
                     sum += s.weighted[p][h][j];
-                s.context[h][j] = bf(sum);
+                s.context[h * HEAD + j] = bf(sum);
             }
-            const unsigned block = h * (HEAD / OUTPUT_ROWS_PER_PE) + pe;
-            const auto *rows = s.context[h] + pe * OUTPUT_ROWS_PER_PE;
-            if (resident()) {
-                auto *packed = reinterpret_cast<uint8_t *>(&s.context_archive);
-                hidden_packet::encode_escape_archive<CONTEXT_EXCEPTIONS>(
-                    rows, packed + block * CONTEXT_PACKET_BYTES_PER_BLOCK
-                );
-            } else {
+            if (!resident()) {
+                const unsigned block = h * (HEAD / OUTPUT_ROWS_PER_PE) + pe;
+                const auto *rows = s.context + h * HEAD + pe * OUTPUT_ROWS_PER_PE;
                 hidden_packet::encode_archive<5>(rows, s.context_archive[block]);
             }
         }
+        if (resident()) publish_context(s);
     }
     void attention(Scratch &s) const {
         prepare(s);
@@ -335,28 +333,63 @@ struct Run {
         qwen_trace::sync(trace, layer, phase, core, pe, SYNC_READY_OFFSET + slot * sizeof(uint32_t), false, value);
         return value;
     }
-    void output_project(Scratch &s) const {
+    static constexpr unsigned CONTEXT_SLOT_BYTES = 1 + 2 * HEAD * sizeof(BF16);
+    static_assert(KV_HEADS == 2 * PES);
+    static_assert(2 * CONTEXT_SLOT_BYTES <= sizeof(Scratch::attention_archive));
+    static_assert(2 * CONTEXT_SLOT_BYTES <= sizeof(Scratch::hidden_packet) / PES);
+
+    static uint8_t *context_packets(Scratch &s) { return reinterpret_cast<uint8_t *>(&s.attention_archive); }
+
+    void publish_context(Scratch &s) const {
+        const unsigned slot = head_slot(layer, group, CONTEXT_HEAD_READY);
+        if (!publish_shard(slot, PES)) return;
+        auto *packet = s.hidden_packet[pe];
+        const unsigned bytes = hidden_packet::encode_stream<2 * HEAD>(s.context, packet);
+        const unsigned owner = group_core(group % PES * PES);
+        // The first head ends where the second begins. Each writes its own half of the owner's archive.
+        auto *destination = context_packets(scratch(owner)) + CONTEXT_SLOT_BYTES - (group < PES ? bytes : 0);
+        move(core, packet, owner, destination, bytes);
+        store_ready(slot, bytes);
+    }
+    void gather_context(Scratch &s) const {
+        const unsigned owner = group_core(pe * PES);
+        const unsigned first = head_slot(layer, pe, CONTEXT_HEAD_READY);
+        const unsigned second = head_slot(layer, pe + PES, CONTEXT_HEAD_READY);
+        auto *input = s.hidden_packet[pe];
+        auto *out = s.output_input + pe * 2 * HEAD;
+        const unsigned left = wait_shards(first, PES + 1);
+        const unsigned right = wait_shards(second, PES + 1);
+        if (left > CONTEXT_SLOT_BYTES || right > CONTEXT_SLOT_BYTES)
+            throw std::logic_error("Qwen context length overflow");
+        move(owner, context_packets(scratch(owner)) + CONTEXT_SLOT_BYTES - left, core, input, left + right);
+        if (hidden_packet::decode_stream<2 * HEAD>(input, left, out) != left ||
+            hidden_packet::decode_stream<2 * HEAD>(input + left, right, out + PES * 2 * HEAD) != right)
+            throw std::runtime_error("Invalid Qwen context pair");
+    }
+    void gather_context_legacy(Scratch &s) const {
         for (unsigned head = pe; head < KV_HEADS; head += PES) {
-            if (resident() && layer != meta.initial_layer) wait_shards(head_slot(layer, head, CONTEXT_HEAD_READY), PES);
             const unsigned leader_core = group_core(head * PES);
             const auto &source = scratch(leader_core);
             constexpr unsigned blocks = 2 * HEAD / OUTPUT_ROWS_PER_PE;
             auto *packet = s.hidden_packet[pe];
             auto *output = s.output_input + head * 2 * HEAD;
-            const unsigned stride = resident() ? CONTEXT_PACKET_BYTES_PER_BLOCK : CONTEXT_ARCHIVE_BYTES_PER_BLOCK;
+            constexpr unsigned stride = CONTEXT_ARCHIVE_BYTES_PER_BLOCK;
             move(leader_core, source.context_archive, core, packet, blocks * stride);
             for (unsigned i = 0; i < blocks; ++i) {
                 auto *rows = output + i * OUTPUT_ROWS_PER_PE;
                 const auto *packed = packet + i * stride;
-                const bool decoded = resident() ? hidden_packet::decode_escape_archive(packed, rows) :
-                                                  hidden_packet::decode_archive<5>(packed, rows);
+                const bool decoded = hidden_packet::decode_archive<5>(packed, rows);
                 if (!decoded) {
                     const unsigned h = i / (HEAD / OUTPUT_ROWS_PER_PE);
                     const unsigned row = i % (HEAD / OUTPUT_ROWS_PER_PE) * OUTPUT_ROWS_PER_PE;
-                    move(leader_core, source.context[h] + row, core, rows, OUTPUT_ROWS_PER_PE * sizeof(BF16));
+                    move(leader_core, source.context + h * HEAD + row, core, rows, OUTPUT_ROWS_PER_PE * sizeof(BF16));
                 }
             }
         }
+    }
+    void output_project(Scratch &s) const {
+        if (resident()) gather_context(s);
+        else gather_context_legacy(s);
         rendezvous(10);
 
         const unsigned first = pe * OUTPUT_ROWS_PER_PE;
@@ -381,25 +414,73 @@ struct Run {
     }
     unsigned ffn_collector(unsigned group) const {
         const unsigned begin = group * FFN_COLLECTOR_WIDTH;
+        if (resident()) {
+            unsigned local = CORES;
+            for (unsigned lane = 0; lane < PES; ++lane) {
+                const unsigned candidate = group_core(down_rank(group, lane));
+                if (begin <= candidate && candidate < begin + FFN_COLLECTOR_WIDTH) local = std::min(local, candidate);
+            }
+            return local == CORES ? group_core(down_rank(group, 0)) : local;
+        }
         for (unsigned core = begin; core < begin + FFN_COLLECTOR_WIDTH; ++core)
             if (owns_down_rows((core + CORES - root) % CORES)) return core;
         throw std::logic_error("FFN group has no down projection owner");
     }
-    static constexpr unsigned FFN_HEADER_BYTES = sizeof(uint16_t);
+    static constexpr unsigned FFN_MAX_RECORDS = MAX_FFN / OUTPUT_ROWS_PER_PE;
+    static constexpr unsigned FFN_HEADER_BYTES = sizeof(uint16_t) + FFN_MAX_RECORDS;
     static constexpr unsigned FFN_MAX_PAYLOAD = MAX_FFN / OUTPUT_ROWS_PER_PE * hidden_packet::FFN_MAX_RECORD_BYTES;
     static constexpr unsigned FFN_SOURCE_SLOT_BYTES = FFN_HEADER_BYTES + FFN_MAX_PAYLOAD;
     static constexpr unsigned FFN_SOURCE_BYTES = FFN_COLLECTOR_WIDTH * FFN_SOURCE_SLOT_BYTES;
     static constexpr unsigned FFN_PACKED_BYTES = FFN_COLLECTOR_WIDTH * FFN_MAX_PAYLOAD;
+    static constexpr unsigned FFN_LOCAL_RECORD_BYTES = 1 + hidden_packet::FFN_MAX_RECORD_BYTES;
+    static constexpr unsigned FFN_RECORDS_PER_PE = (MAX_FFN / OUTPUT_ROWS_PER_PE + PES - 1) / PES;
     static_assert(FFN_SOURCE_BYTES + FFN_PACKED_BYTES <= sizeof(Scratch::ffn_archive));
-    static_assert(FFN_SOURCE_SLOT_BYTES <= sizeof(Scratch::hidden_packet) / PES);
+    static_assert(
+        FFN_SOURCE_SLOT_BYTES + FFN_RECORDS_PER_PE * FFN_LOCAL_RECORD_BYTES <= sizeof(Scratch::hidden_packet) / PES
+    );
     static_assert(FFN_PACKED_BYTES <= sizeof(Scratch::Panel));
+    static constexpr unsigned FFN_RANGE_BITS = 12;
+    static_assert(FFN_PACKED_BYTES < 1u << FFN_RANGE_BITS);
+
+    unsigned down_column_group() const { return rank / OUTPUT_RANK_STRIDE / PES; }
+    unsigned down_row_lane() const { return rank / OUTPUT_RANK_STRIDE % PES; }
+    unsigned down_rank(unsigned column_group, unsigned row_lane) const {
+        return (column_group * PES + row_lane) * OUTPUT_RANK_STRIDE + 1;
+    }
+    unsigned slot_on(unsigned role, unsigned owner, unsigned index = 0) const {
+        return ((layer * SYNC_ROLES + role) * CORES + owner) * PES + index;
+    }
+    bool ffn_lane_overlaps(unsigned lane, unsigned begin, unsigned end) const {
+        return begin < ffn_begin((lane + 1) * FFN_COLLECTOR_WIDTH) && ffn_begin(lane * FFN_COLLECTOR_WIDTH) < end;
+    }
+    std::pair<unsigned, unsigned> ffn_range(unsigned lane, unsigned column_group) const {
+        const auto *cuts = meta.down_cuts[layer];
+        const unsigned low = std::max(cuts[column_group], ffn_begin(lane * FFN_COLLECTOR_WIDTH));
+        const unsigned high = std::min(cuts[column_group + 1], ffn_begin((lane + 1) * FFN_COLLECTOR_WIDTH));
+        if (low >= high) return {0, 0};
+        return {
+            low / OUTPUT_ROWS_PER_PE * OUTPUT_ROWS_PER_PE,
+            (high + OUTPUT_ROWS_PER_PE - 1) / OUTPUT_ROWS_PER_PE * OUTPUT_ROWS_PER_PE
+        };
+    }
+
+    static uint8_t *ffn_record(Scratch &s, unsigned producer, unsigned index) {
+        return s.hidden_packet[producer] + FFN_SOURCE_SLOT_BYTES + index * FFN_LOCAL_RECORD_BYTES;
+    }
 
     void export_ffn_stream(Scratch &s, unsigned collector) const {
         auto *packet = s.hidden_packet[pe];
+        std::fill_n(packet, FFN_HEADER_BYTES, 0);
         uint16_t bytes = 0;
-        for (unsigned i = 0; i < w.ffn_width; i += OUTPUT_ROWS_PER_PE)
-            bytes += hidden_packet::encode_stream(s.ffn + i, packet + FFN_HEADER_BYTES + bytes);
-        std::memcpy(packet, &bytes, FFN_HEADER_BYTES);
+        for (unsigned block = 0; block < w.ffn_width / OUTPUT_ROWS_PER_PE; ++block) {
+            const auto *record = ffn_record(s, (block + core + layer) % PES, block / PES);
+            const unsigned size = *record;
+            if (!size || size >= FFN_LOCAL_RECORD_BYTES) throw std::logic_error("Qwen FFN PE record size is invalid");
+            packet[sizeof(uint16_t) + block] = size;
+            std::memcpy(packet + FFN_HEADER_BYTES + bytes, record + 1, size);
+            bytes += size;
+        }
+        std::memcpy(packet, &bytes, sizeof(bytes));
         auto *archive = reinterpret_cast<uint8_t *>(&scratch(collector).ffn_archive);
         move(
             core, packet, collector, archive + core % FFN_COLLECTOR_WIDTH * FFN_SOURCE_SLOT_BYTES,
@@ -408,45 +489,59 @@ struct Run {
     }
 
     void pack_ffn_stream(Scratch &s) const {
+        wait_shards(collector_slot(layer, pe), FFN_COLLECTOR_WIDTH);
         auto *archive = reinterpret_cast<uint8_t *>(&s.ffn_archive);
         auto *packed = archive + FFN_SOURCE_BYTES;
-        unsigned size = 0;
+        std::array<unsigned, FFN_COLLECTOR_WIDTH * FFN_MAX_RECORDS + 1> offsets;
+        offsets[0] = 0;
+        unsigned size = 0, records = 0;
         for (unsigned i = 0; i < FFN_COLLECTOR_WIDTH; ++i) {
             const auto *slot = archive + i * FFN_SOURCE_SLOT_BYTES;
+            const unsigned source = pe * FFN_COLLECTOR_WIDTH + i;
+            const unsigned count = (ffn_begin(source + 1) - ffn_begin(source)) / OUTPUT_ROWS_PER_PE;
             uint16_t bytes;
-            std::memcpy(&bytes, slot, FFN_HEADER_BYTES);
+            std::memcpy(&bytes, slot, sizeof(bytes));
             if (!bytes || bytes > FFN_MAX_PAYLOAD) throw std::logic_error("Qwen FFN source payload size is invalid");
+            unsigned offset = size;
+            for (unsigned block = 0; block < count; ++block) {
+                const unsigned length = slot[sizeof(uint16_t) + block];
+                if (!length || length > hidden_packet::FFN_MAX_RECORD_BYTES)
+                    throw std::logic_error("Qwen FFN archive has an invalid record size");
+                offset += length;
+                offsets[++records] = offset;
+            }
+            if (offset != size + bytes) throw std::logic_error("Qwen FFN record sizes do not match the shard");
             std::memcpy(packed + size, slot + FFN_HEADER_BYTES, bytes);
             size += bytes;
         }
-        // Source counts occupy [1, FFN_COLLECTOR_WIDTH]. The packed size lies above that range.
-        if (size <= FFN_COLLECTOR_WIDTH) throw std::logic_error("Qwen FFN archive is empty");
-        const unsigned slot = collector_slot(layer, pe);
-        const auto begin = qwen_trace::begin();
-        __atomic_store_n(sync_ready + slot, size, __ATOMIC_RELEASE);
-        qwen_trace::sync(begin, layer, phase, core, pe, SYNC_READY_OFFSET + slot * sizeof(uint32_t), true, size);
+        const unsigned source = ffn_begin(pe * FFN_COLLECTOR_WIDTH);
+        for (unsigned group = 0; group < PES; ++group) {
+            const auto [first, stop] = ffn_range(pe, group);
+            if (first == stop) continue;
+            const unsigned offset = offsets[(first - source) / OUTPUT_ROWS_PER_PE];
+            const unsigned length = offsets[(stop - source) / OUTPUT_ROWS_PER_PE] - offset;
+            store_ready(slot_on(FFN_RANGE_READY, core, group), (offset << FFN_RANGE_BITS) | length);
+        }
     }
 
-    void read_ffn_stream(Scratch &s, unsigned collector) const {
-        if (core == collector) {
-            wait_shards(collector_slot(layer, pe), FFN_COLLECTOR_WIDTH);
-            pack_ffn_stream(s);
-        }
-        const unsigned bytes = wait_shards(collector_slot(layer, pe), FFN_COLLECTOR_WIDTH + 1);
-        if (bytes > FFN_PACKED_BYTES) throw std::logic_error("Qwen FFN archive size is invalid");
-        // The GEMV panel is idle until the FFN input lanes have arrived.
+    void read_ffn_stream(Scratch &s, unsigned collector, unsigned column_group) const {
+        const auto [first, stop] = ffn_range(pe, column_group);
+        if (first == stop) return;
+        const unsigned range = wait_shards(slot_on(FFN_RANGE_READY, collector, column_group), 1);
+        const unsigned offset = range >> FFN_RANGE_BITS;
+        const unsigned bytes = range & ((1u << FFN_RANGE_BITS) - 1);
+        if (!bytes || offset + bytes > FFN_PACKED_BYTES) throw std::logic_error("Qwen FFN archive range is invalid");
         auto *packet = reinterpret_cast<uint8_t *>(&s.panel[pe]);
         const auto *archive = reinterpret_cast<const uint8_t *>(&scratch(collector).ffn_archive);
-        move(collector, archive + FFN_SOURCE_BYTES, core, packet, bytes);
+        move(collector, archive + FFN_SOURCE_BYTES + offset, core, packet, bytes);
         unsigned read = 0;
-        const unsigned first = ffn_begin(pe * FFN_COLLECTOR_WIDTH);
-        const unsigned stop = ffn_begin((pe + 1) * FFN_COLLECTOR_WIDTH);
         for (unsigned i = first; i < stop; i += OUTPUT_ROWS_PER_PE) {
             const unsigned n = hidden_packet::decode_stream(packet + read, bytes - read, s.ffn_input + i);
             if (!n) throw std::logic_error("Qwen FFN archive record is invalid");
             read += n;
         }
         if (read != bytes) throw std::logic_error("Qwen FFN archive size does not match its records");
+        publish_ready(FFN_INPUT_READY);
     }
 
     void export_ffn(Scratch &s) const {
@@ -480,56 +575,180 @@ struct Run {
             clear_consumed(FFN_SHARD_READY, producer);
         }
     }
-    void down_project(Scratch &s) const {
+    void down_project_legacy(Scratch &s) const {
         const unsigned collector = ffn_collector(pe);
-        if (resident()) {
-            read_ffn_stream(s, collector);
-        } else {
-            wait_shards(collector_slot(layer, pe), FFN_COLLECTOR_WIDTH);
-            const unsigned begin = ffn_begin(pe * FFN_COLLECTOR_WIDTH);
-            const unsigned end = ffn_begin((pe + 1) * FFN_COLLECTOR_WIDTH);
-            const auto &source = scratch(collector);
-            auto *packet = s.hidden_packet[pe];
-            move(
-                collector, source.ffn_archive[begin / OUTPUT_ROWS_PER_PE], core, packet,
-                (end - begin) / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK
-            );
-            for (unsigned i = begin; i < end; i += OUTPUT_ROWS_PER_PE) {
-                if (!hidden_packet::decode_ffn_archive(
-                        packet + (i - begin) / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK, s.ffn_input + i
-                    ))
-                    move(collector, source.ffn_input + i, core, s.ffn_input + i, OUTPUT_ROWS_PER_PE * sizeof(BF16));
-            }
+        wait_shards(collector_slot(layer, pe), FFN_COLLECTOR_WIDTH);
+        const unsigned begin = ffn_begin(pe * FFN_COLLECTOR_WIDTH);
+        const unsigned end = ffn_begin((pe + 1) * FFN_COLLECTOR_WIDTH);
+        const auto &source = scratch(collector);
+        auto *packet = s.hidden_packet[pe];
+        move(
+            collector, source.ffn_archive[begin / OUTPUT_ROWS_PER_PE], core, packet,
+            (end - begin) / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK
+        );
+        for (unsigned i = begin; i < end; i += OUTPUT_ROWS_PER_PE) {
+            if (!hidden_packet::decode_ffn_archive(
+                    packet + (i - begin) / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK, s.ffn_input + i
+                ))
+                move(collector, source.ffn_input + i, core, s.ffn_input + i, OUTPUT_ROWS_PER_PE * sizeof(BF16));
         }
+        const auto round = [](float x) {
+            return fp(bf(x));
+        };
+        const unsigned first = pe * OUTPUT_ROWS_PER_PE;
+        std::array<unsigned, CORES + 1> column_boundaries;
+        for (unsigned c = 0; c <= CORES; ++c)
+            column_boundaries[c] = ffn_begin(c);
+        gemv::Projection down(
+            weight(w.down) + first * INTERMEDIATE, s.ffn_input, INTERMEDIATE, s.panel[pe], column_boundaries.data()
+        );
         rendezvous(FFN_INPUT_READY);
         clear_consumed(group_core(rank - 1), 10, pe);
         // All four collectors have finished, so every FFN PE has acquired its attention lane.
         if (rank == 1) clear_consumed(root, ATTENTION_OUTPUT_READY, pe);
 
-        const unsigned first = pe * OUTPUT_ROWS_PER_PE;
         const unsigned output_start = rank / OUTPUT_RANK_STRIDE * OUTPUT_ROWS_PER_CORE + first;
         auto *shard = s.output_shard + first;
-        float block[OUTPUT_ROWS_PER_PE];
-        std::array<unsigned, CORES + 1> column_boundaries;
-        for (unsigned c = 0; c <= CORES; ++c)
-            column_boundaries[c] = ffn_begin(c);
-        project(weight(w.down), s.ffn_input, INTERMEDIATE, first, block, 324, column_boundaries.data());
+        down.finish(DOWN_ROUND_STEP, round, s.gemv_store[pe]);
         for (unsigned j = 0; j < OUTPUT_ROWS_PER_PE; ++j)
-            shard[j] = bf(fp(s.after_attention[output_start + j]) + block[j]);
+            shard[j] = bf(fp(s.after_attention[output_start + j]) + s.gemv_store[pe][j]);
         const unsigned lane = output_start / RESIDUAL_LANE_ROWS;
         const unsigned target = hidden_archive_core(layer, lane);
         auto &archive = scratch(target);
-        const bool complete = write_archive_rows(
+        write_archive_rows(
             s, target, shard, output_start, archive.hidden_archive[layer], archive.hidden_fallback[layer]
         );
-        if (resident()) {
-            const unsigned slot = hidden_slot(layer, lane);
-            if (complete) publish_shard(slot, PROJECTION_CORES_PER_LANE);
-            if (core == target && pe == lane) pack_residual(archive.hidden_fallback[layer], lane, slot);
+    }
+    unsigned acquire_down_inputs(unsigned missing, bool block) const {
+        if (!missing) return 0;
+        const unsigned base = ready_slot(FFN_INPUT_READY);
+        if (block && !(missing & (missing - 1))) {
+            wait_shards(base + __builtin_ctz(missing), 1);
+            return missing;
+        }
+        const auto start = block ? qwen_trace::begin() : 0;
+        const auto timeout_start = block ? qwen_trace::now_ns() : 0;
+        unsigned spins = 0;
+        while (true) {
+            unsigned ready = 0;
+            for (unsigned mask = missing; mask; mask &= mask - 1) {
+                const unsigned lane = __builtin_ctz(mask), slot = base + lane;
+                const auto probe = block && !ready ? start : qwen_trace::begin();
+                const auto observed = __atomic_load_n(sync_ready + slot, __ATOMIC_ACQUIRE);
+                if (!observed) continue;
+                qwen_trace::sync(
+                    probe, layer, phase, core, pe, SYNC_READY_OFFSET + slot * sizeof(uint32_t), false, observed
+                );
+                ready |= 1u << lane;
+            }
+            if (ready || !block) return ready;
+            if (++spins % 1024 == 0 && qwen_trace::now_ns() - timeout_start > 60000000000ULL)
+                throw std::runtime_error("Qwen Down input timed out");
+#if defined(__aarch64__)
+            __asm__ volatile("yield");
+#elif defined(__x86_64__)
+            __asm__ volatile("pause");
+#endif
+        }
+    }
+    void compute_down_chunks(
+        Scratch &s, unsigned first, unsigned col0, unsigned width, const unsigned *boundaries, unsigned batch,
+        float *partials
+    ) const {
+        constexpr unsigned rows = RESIDUAL_LANE_ROWS / PES;
+        const auto begin = qwen_trace::begin();
+        for (unsigned row = 0; row < rows; row += OUTPUT_ROWS_PER_PE) {
+            gemv::Projection down(
+                weight(w.down) + (first + row) * width, s.ffn_input + col0, width, s.panel[pe], boundaries
+            );
+            unsigned next_boundary = 1;
+            for (unsigned remaining = batch; remaining; remaining &= remaining - 1) {
+                const unsigned chunk = __builtin_ctz(remaining), col = chunk * DOWN_ROUND_STEP;
+                auto *sum = partials + chunk * rows + row;
+                std::fill_n(sum, OUTPUT_ROWS_PER_PE, 0.f);
+                down.accumulate(col, std::min(width, col + DOWN_ROUND_STEP), next_boundary, sum);
+            }
+        }
+        // The stage record encodes the set of K blocks completed by this PE.
+        qwen_trace::stage(begin, layer, DOWN_CHUNK_COMPUTE + batch - 1, core, pe);
+    }
+    void down_column_project(Scratch &s) const {
+        const unsigned column_group = down_column_group(), row_lane = down_row_lane();
+        read_ffn_stream(s, ffn_collector(pe), column_group);
+        clear_consumed(group_core(rank - 1), 10, pe);
+
+        constexpr unsigned rows = RESIDUAL_LANE_ROWS / PES;
+        constexpr unsigned max_chunks = 5;
+        static_assert(rows % OUTPUT_ROWS_PER_PE == 0);
+        static_assert(PES * rows * max_chunks <= MAX_VOCAB);
+        const unsigned first = pe * rows;
+        const auto *cuts = meta.down_cuts[layer];
+        const unsigned col0 = cuts[column_group], col1 = cuts[column_group + 1];
+        const unsigned width = col1 - col0;
+        const unsigned chunks = (width + DOWN_ROUND_STEP - 1) / DOWN_ROUND_STEP;
+        if (!width || chunks > max_chunks) throw std::logic_error("Qwen Down column range is invalid");
+        std::array<unsigned, CORES + 1> boundaries;
+        unsigned count = 1;
+        for (unsigned c = 1; c < CORES; ++c) {
+            const unsigned boundary = ffn_begin(c);
+            if (col0 < boundary && boundary < col1) boundaries[count++] = boundary - col0;
+        }
+        boundaries[count] = width;
+        auto *partials = s.logits + first * max_chunks;
+        std::array<unsigned, max_chunks> inputs{};
+        unsigned needed = 0;
+        for (unsigned chunk = 0; chunk < chunks; ++chunk) {
+            const unsigned low = col0 + chunk * DOWN_ROUND_STEP, high = std::min(col1, low + DOWN_ROUND_STEP);
+            for (unsigned lane = 0; lane < PES; ++lane) {
+                if (ffn_lane_overlaps(lane, low, high)) inputs[chunk] |= 1u << lane;
+            }
+            needed |= inputs[chunk];
+        }
+        unsigned completed = 0, acquired = 0;
+        const unsigned all_chunks = (1u << chunks) - 1;
+        while (completed != all_chunks) {
+            acquired |= acquire_down_inputs(needed & ~acquired, false);
+            unsigned ready = 0;
+            for (unsigned chunk = 0; chunk < chunks; ++chunk) {
+                if (!(inputs[chunk] & ~acquired)) ready |= 1u << chunk;
+            }
+            const unsigned batch = ready & ~completed;
+            if (!batch) {
+                acquired |= acquire_down_inputs(needed & ~acquired, true);
+                continue;
+            }
+            compute_down_chunks(s, first, col0, width, boundaries.data(), batch, partials);
+            completed |= batch;
+        }
+
+        // A Down core owns a single contiguous 512-row carry in its output-input scratch.
+        auto *carry = s.output_input + first;
+        if (column_group) wait_shards(ready_slot(DOWN_CARRY_READY), 1);
+        else std::fill_n(carry, rows, BF16{0});
+        for (unsigned chunk = 0; chunk < chunks; ++chunk)
+            for (unsigned row = 0; row < rows; ++row)
+                carry[row] = bf(fp(carry[row]) + partials[chunk * rows + row]);
+
+        if (column_group + 1 < PES) {
+            const unsigned rows_done = ready_slot(OUTPUT_PACKET_READY);
+            if (!publish_shard(rows_done, PES)) return;
+            const unsigned target = group_core(down_rank(column_group + 1, row_lane));
+            move(core, s.output_input, target, scratch(target).output_input, RESIDUAL_LANE_ROWS * sizeof(BF16));
+            store_ready(slot_on(DOWN_CARRY_READY, target), 1);
+            clear_slot(rows_done);
+        } else {
+            auto *raw = s.hidden_fallback[layer];
+            const unsigned out = row_lane * RESIDUAL_LANE_ROWS + first;
+            for (unsigned row = 0; row < rows; ++row)
+                raw[out + row] = bf(fp(s.after_attention[out + row]) + fp(carry[row]));
+            const unsigned slot = hidden_slot(layer, row_lane);
+            publish_shard(slot, PES);
+            if (pe == row_lane) pack_residual(raw, row_lane, slot);
         }
     }
     unsigned layer_root(unsigned layer_id) const { return (4 * layer_id + layer_id % 4) % CORES; }
     unsigned hidden_archive_core(unsigned layer_id, unsigned lane) const {
+        if (resident()) return (layer_root(layer_id) + down_rank(PES - 1, lane)) % CORES;
         return (layer_root(layer_id) + lane * (QKV_CORES / PES) + HIDDEN_ARCHIVE_RANK) % CORES;
     }
     using ArchiveBlock = uint8_t[ARCHIVE_BYTES_PER_BLOCK];
@@ -646,7 +865,6 @@ struct Run {
             const auto attention_begin = qwen_trace::begin();
             const Run attention_run = for_stage(next_layer, ATTENTION);
             attention_run.attention(s);
-            attention_run.publish_shard(next.head_slot(next_layer, next.group, CONTEXT_HEAD_READY), PES);
             qwen_trace::stage(attention_begin, next_layer, ATTENTION, core, pe);
         }
     }
@@ -657,11 +875,28 @@ struct Run {
                 clear_slot(collector_slot(ended, pe));
                 clear_slot(hidden_slot(ended, pe));
             }
-            if (next.rank < QKV_CORES && next.quarter == 0) {
+            if (next.rank < QKV_CORES && next.quarter == 0)
                 clear_slot(head_slot(next.layer, next.group, QKV_HEAD_READY) + pe);
-                if (pe == (next.layer + next.group) % PES)
-                    clear_slot(head_slot(next.layer, next.group, CONTEXT_HEAD_READY));
+        }
+        for (unsigned current = meta.initial_layer; current <= layer; ++current) {
+            const Run source = for_stage(current, VOCAB);
+            if (source.rank == 0) clear_slot(source.attention_slot(pe));
+            if (owns_down_rows(source.rank)) {
+                const auto *cuts = meta.down_cuts[current];
+                const unsigned group = source.down_column_group();
+                if (source.ffn_lane_overlaps(pe, cuts[group], cuts[group + 1]))
+                    clear_slot(source.ready_slot(FFN_INPUT_READY) + pe);
+                if (source.down_column_group() && pe == 0) clear_slot(source.ready_slot(DOWN_CARRY_READY));
             }
+            if (core == source.ffn_collector(pe)) {
+                for (unsigned group = 0; group < PES; ++group) {
+                    const auto [first, end] = source.ffn_range(pe, group);
+                    if (first != end) clear_slot(source.slot_on(FFN_RANGE_READY, core, group));
+                }
+            }
+            if (source.rank >= QKV_CORES || source.quarter != 0 || pe != (current + source.group) % PES) continue;
+            const unsigned slot = head_slot(current, source.group, CONTEXT_HEAD_READY);
+            clear_slot(slot);
         }
     }
     void decode() const {
@@ -685,6 +920,10 @@ struct Run {
             for (unsigned j = 0; j < 32; ++j) {
                 float g = fp(bf(gate[j])), u = fp(bf(up[j]));
                 s.ffn[first + j] = bf(fp(bf(g / (1.f + std::exp(-g)))) * u);
+            }
+            if (resident()) {
+                auto *record = ffn_record(s, pe, blocks);
+                record[0] = hidden_packet::encode_stream(s.ffn + first, record + 1);
             }
             ++blocks;
         }
@@ -808,7 +1047,7 @@ struct Run {
                     for (unsigned role = resident() ? 7 : 6; role < 10; ++role)
                         clear_consumed(role, pe);
             }
-            if (owns_down_rows(rank)) clear_consumed(FFN_INPUT_READY, pe);
+            if (!resident() && owns_down_rows(rank)) clear_consumed(FFN_INPUT_READY, pe);
             const unsigned source = attention_owner(pe);
             const auto &archive = scratch(source);
             float partial;
@@ -824,7 +1063,12 @@ struct Run {
             rendezvous(4);
             gate_up(s);
             export_ffn(s);
-            if (owns_down_rows(rank)) down_project(s);
+            if (resident()) {
+                if (core == ffn_collector(pe)) pack_ffn_stream(s);
+                if (owns_down_rows(rank)) down_column_project(s);
+            } else if (owns_down_rows(rank)) {
+                down_project_legacy(s);
+            }
             break;
         }
         case VOCAB:

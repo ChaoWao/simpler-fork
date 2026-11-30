@@ -157,21 +157,31 @@ inline bool decode_ffn_archive(const uint8_t *src, uint16_t *out) {
 }
 
 constexpr unsigned FFN_MAX_RECORD_BYTES = 1 + ROWS * sizeof(uint16_t);
+// Codes 0 to 7 hold deltas -8 to -1, codes 8 to 14 hold 7 to 13, and 15 holds exponent zero.
+constexpr unsigned STREAM_NIBBLE_ESCAPE = 0x83;
 constexpr unsigned STREAM_RAW = 255;
 
-template <unsigned Bits, unsigned Count>
+template <unsigned Bits, unsigned Count, bool NibbleEscape = false>
 inline unsigned encode_codes(const uint16_t *src, uint8_t *out, unsigned base) {
+    static_assert(!NibbleEscape || Bits == 3);
     constexpr unsigned escape = (1u << Bits) - 1;
     auto *codes = out + (Count + 2);
     auto *outliers = codes + Count * Bits / 8;
+    unsigned exceptions = 0;
     unsigned buffer = 0, buffered = 0;
-    out[0] = Bits;
+    out[0] = NibbleEscape ? STREAM_NIBBLE_ESCAPE : Bits;
     out[1] = base;
     for (unsigned i = 0; i < Count; ++i) {
         const unsigned exp = exponent(src[i]);
         unsigned delta = exp - base;
         if (delta >= escape) {
-            *outliers++ = exp;
+            if constexpr (NibbleEscape) {
+                const unsigned code = exp == 0 ? 15 : exp < base ? exp + 8 - base : exp + 1 - base;
+                if (exceptions++ % 2) *outliers++ |= code << 4;
+                else *outliers = code;
+            } else {
+                *outliers++ = exp;
+            }
             delta = escape;
         }
         out[2 + i] = (src[i] & 0x7f) | ((src[i] >> 8) & 0x80);
@@ -183,11 +193,13 @@ inline unsigned encode_codes(const uint16_t *src, uint8_t *out, unsigned base) {
             buffered -= 8;
         }
     }
-    return outliers - out;
+    return outliers - out + exceptions % 2;
 }
 
 template <unsigned Count = ROWS>
 inline unsigned encode_stream(const uint16_t *src, uint8_t *out) {
+    constexpr unsigned raw_bytes = 1 + Count * sizeof(uint16_t);
+    constexpr unsigned three_bit_bytes = Count + 2 + Count * 3 / 8;
     unsigned total = 0, nonzero = 0;
     for (unsigned i = 0; i < Count; ++i) {
         const unsigned exp = exponent(src[i]);
@@ -197,29 +209,38 @@ inline unsigned encode_stream(const uint16_t *src, uint8_t *out) {
     const unsigned center = nonzero ? (total + nonzero / 2) / nonzero : 0;
     const unsigned base3 = std::min(249u, center - std::min(center, 3u));
     const unsigned base4 = std::min(241u, center - std::min(center, 7u));
-    unsigned bytes3 = (Count + 2) + Count * 3 / 8;
+    unsigned bytes3 = three_bit_bytes;
     unsigned bytes4 = (Count + 2) + Count / 2;
+    bool nibble_escape = base3 >= 8 && base3 <= 241;
     for (unsigned i = 0; i < Count; ++i) {
         const unsigned exp = exponent(src[i]);
         bytes3 += exp - base3 >= 7;
         bytes4 += exp - base4 >= 15;
+        nibble_escape &= exp == 0 || exp + 8 - base3 < 22;
     }
-    if (std::min(bytes3, bytes4) >= (1 + Count * sizeof(uint16_t))) {
+    const unsigned nibble_bytes = three_bit_bytes + (bytes3 - three_bit_bytes + 1) / 2;
+    if (nibble_escape && nibble_bytes < std::min({bytes3, bytes4, raw_bytes}))
+        return encode_codes<3, Count, true>(src, out, base3);
+    if (std::min(bytes3, bytes4) >= raw_bytes) {
         out[0] = STREAM_RAW;
         std::memcpy(out + 1, src, Count * sizeof(uint16_t));
-        return 1 + Count * sizeof(uint16_t);
+        return raw_bytes;
     }
     return bytes3 <= bytes4 ? encode_codes<3, Count>(src, out, base3) : encode_codes<4, Count>(src, out, base4);
 }
 
-template <unsigned Bits, unsigned Count>
+template <unsigned Bits, unsigned Count, bool NibbleEscape = false>
 inline unsigned decode_codes(const uint8_t *src, unsigned available, uint16_t *out) {
+    static_assert(!NibbleEscape || Bits == 3);
     constexpr unsigned fixed_bytes = (Count + 2) + Count * Bits / 8;
     constexpr unsigned escape = (1u << Bits) - 1;
     if (available < fixed_bytes) return 0;
     const auto *codes = src + (Count + 2);
     const auto *outliers = src + fixed_bytes;
     const auto *end = src + available;
+    unsigned exceptions = 0;
+    if constexpr (NibbleEscape)
+        if (src[1] < 8 || src[1] > 241) return 0;
     static_assert(Count % 8 == 0 && (Bits == 3 || Bits == 4));
     constexpr uint32_t escape_positions = Bits == 3 ? 0x249249 : 0x11111111;
     for (unsigned block = 0; block < Count; block += 8, codes += Bits) {
@@ -238,11 +259,19 @@ inline unsigned decode_codes(const uint8_t *src, unsigned available, uint16_t *o
         while (marks) {
             if (outliers == end) return 0;
             const unsigned index = block + static_cast<unsigned>(__builtin_ctz(marks)) / Bits;
-            out[index] = (out[index] & 0x807f) | (uint16_t(*outliers++) << 7);
+            unsigned exp;
+            if constexpr (NibbleEscape) {
+                const unsigned code = (*outliers >> (4 * (exceptions % 2))) & 15;
+                exp = code == 15 ? 0 : code < 8 ? src[1] + code - 8 : src[1] + code - 1;
+                outliers += exceptions++ % 2;
+            } else {
+                exp = *outliers++;
+            }
+            out[index] = (out[index] & 0x807f) | (uint16_t(exp) << 7);
             marks &= marks - 1;
         }
     }
-    return outliers - src;
+    return outliers - src + exceptions % 2;
 }
 
 template <unsigned Count = ROWS>
@@ -250,6 +279,7 @@ inline unsigned decode_stream(const uint8_t *src, unsigned available, uint16_t *
     if (!available) return 0;
     if (src[0] == 3) return decode_codes<3, Count>(src, available, out);
     if (src[0] == 4) return decode_codes<4, Count>(src, available, out);
+    if (src[0] == STREAM_NIBBLE_ESCAPE) return decode_codes<3, Count, true>(src, available, out);
     if (src[0] != STREAM_RAW || available < (1 + Count * sizeof(uint16_t))) return 0;
     std::memcpy(out, src + 1, Count * sizeof(uint16_t));
     return 1 + Count * sizeof(uint16_t);

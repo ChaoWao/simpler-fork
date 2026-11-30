@@ -29,8 +29,6 @@ from simpler_setup.kernel_compiler import KernelCompiler
 from .deployment import (
     ARCHIVE_BYTES_PER_BLOCK,
     CONTEXT,
-    CONTEXT_ARCHIVE_BYTES_PER_BLOCK,
-    CONTEXT_PACKET_BYTES_PER_BLOCK,
     CORES,
     HEAD,
     HIDDEN,
@@ -43,6 +41,7 @@ from .deployment import (
     SYNC_ROLES,
     VOCAB,
     Scratch,
+    down_collectors,
     hidden_archive_core,
     root_core,
     upload_weights,
@@ -96,7 +95,7 @@ def read_hidden_archive(worker, windows, layer, *, packed=False):
     packet_size = ARCHIVE_BYTES_PER_BLOCK * blocks
     offset = SCRATCH_OFFSET + Scratch.hidden_archive.offset + layer * packet_size
     lane_bytes = packet_size // 4
-    owners = [windows[hidden_archive_core(layer, lane)] for lane in range(4)]
+    owners = [windows[hidden_archive_core(layer, lane, packed)] for lane in range(4)]
     if packed:
         offset = SCRATCH_OFFSET + Scratch.hidden_fallback.offset + layer * HIDDEN * 2
         width = HIDDEN // 4
@@ -371,19 +370,20 @@ def run(options):
                 "ffn_output": "row_sharded",
                 "ffn_input": "compact_archive_pull",
                 "ffn_stream": options.layer is None,
+                "down_column_groups": len(layers) > 1,
+                "down_chunk_schedule": len(layers) > 1,
+                "ffn_collectors": [down_collectors(layer) for layer in layers] if len(layers) > 1 else [],
+                "down_column_cuts": [list(cuts) for cuts in meta[0].down_cuts] if len(layers) > 1 else [],
                 "packed_residual": len(layers) > 1,
                 "head_owned_qkv": len(layers) > 1,
                 "down_within_ffn": True,
                 "hidden_archive_cores": [
-                    [hidden_archive_core(layer, lane) for lane in range(4)] for layer in range(LAYERS)
+                    [hidden_archive_core(layer, lane, len(layers) > 1) for lane in range(4)] for layer in range(LAYERS)
                 ],
                 "cross_layer_pipeline": len(layers) > 1,
                 "resident_decoder": len(layers) > 1,
                 "resident_tail": len(layers) > 1,
-                "context_packet_bytes": (
-                    CONTEXT_PACKET_BYTES_PER_BLOCK if len(layers) > 1 else CONTEXT_ARCHIVE_BYTES_PER_BLOCK
-                )
-                * (2 * HEAD // 32),
+                "paired_context": len(layers) > 1,
                 "hidden_input": "compact_archive_pull",
                 "case": options.case,
                 "token_id": token,

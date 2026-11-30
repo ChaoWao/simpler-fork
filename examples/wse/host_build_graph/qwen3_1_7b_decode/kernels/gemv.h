@@ -63,39 +63,63 @@ inline void update(
     else TMATMUL_ACC(acc, acc, left, right);
 }
 
-// Each K block accumulates in FP32 before BF16 writeback. Column boundaries
-// keep the accumulation order of a projection split across input shards.
+struct Projection {
+    const BF16 *weights, *input;
+    unsigned columns;
+    Scratch::Panel (&stage)[2];
+    const unsigned *boundaries;
+    Acc acc;
+    unsigned index{};
+
+    Projection(const BF16 *w, const BF16 *x, unsigned k, Scratch::Panel (&panels)[2], const unsigned *cuts) :
+        weights(w),
+        input(x),
+        columns(k),
+        stage(panels),
+        boundaries(cuts) {
+        pto::TASSIGN(acc, 0);
+    }
+
+    // A K block reduces its shards in column order into an independent FP32 sum.
+    void accumulate(unsigned begin, unsigned end, unsigned &next_boundary, float *sum) {
+        while (boundaries && boundaries[next_boundary] <= begin)
+            ++next_boundary;
+        for (unsigned first_column = begin; first_column < end;) {
+            const unsigned last_column = boundaries ? std::min(end, boundaries[next_boundary]) : end;
+            for (unsigned offset = first_column; offset < last_column; offset += 128, ++index)
+                update(
+                    stage[index % 2], weights + offset, input + offset, columns, std::min(128u, last_column - offset),
+                    index, offset == first_column, acc
+                );
+            for (unsigned n = 0; n < 32; ++n)
+                sum[n] += acc.GetElement(n, 0);
+            if (boundaries && last_column == boundaries[next_boundary]) ++next_boundary;
+            first_column = last_column;
+        }
+    }
+
+    template <typename Round>
+    void finish(unsigned step, Round round, float *result) {
+        unsigned next_boundary = 1;
+        float prior[32]{};
+        for (unsigned begin = 0; begin < columns; begin += step) {
+            float sum[32]{};
+            accumulate(begin, std::min(columns, begin + step), next_boundary, sum);
+            for (unsigned n = 0; n < 32; ++n) {
+                prior[n] = round(prior[n] + sum[n]);
+                acc.SetElement(n, 0, prior[n]);
+            }
+        }
+        pto::GlobalTensor<float, pto::Shape<1, 1, 1, 32, 1>, pto::Stride<32, 32, 32, 1, 1>> dst(result);
+        pto::TSTORE(dst, acc);
+    }
+};
+
 template <typename Round>
 inline void project(
     const BF16 *weights, const BF16 *x, unsigned k, unsigned first, Scratch::Panel (&stage)[2], float *result,
     unsigned step, Round round, const unsigned *column_boundaries = nullptr
 ) {
-    Acc acc;
-    pto::TASSIGN(acc, 0);
-    unsigned index = 0;
-    unsigned next_boundary = 1;
-    float prior[32]{};
-    for (unsigned begin = 0; begin < k; begin += step) {
-        const unsigned end = std::min(k, begin + step);
-        float sum[32]{};
-        for (unsigned first_column = begin; first_column < end;) {
-            const unsigned last_column = column_boundaries ? std::min(end, column_boundaries[next_boundary]) : end;
-            for (unsigned offset = first_column; offset < last_column; offset += 128, ++index)
-                update(
-                    stage[index % 2], weights + first * k + offset, x + offset, k, std::min(128u, last_column - offset),
-                    index, offset == first_column, acc
-                );
-            for (unsigned n = 0; n < 32; ++n)
-                sum[n] += acc.GetElement(n, 0);
-            if (column_boundaries && last_column == column_boundaries[next_boundary]) ++next_boundary;
-            first_column = last_column;
-        }
-        for (unsigned n = 0; n < 32; ++n) {
-            prior[n] = round(prior[n] + sum[n]);
-            acc.SetElement(n, 0, prior[n]);
-        }
-    }
-    pto::GlobalTensor<float, pto::Shape<1, 1, 1, 32, 1>, pto::Stride<32, 32, 32, 1, 1>> dst(result);
-    pto::TSTORE(dst, acc);
+    Projection(weights + first * k, x, k, stage, column_boundaries).finish(step, round, result);
 }
 }  // namespace qwen::gemv

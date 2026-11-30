@@ -79,7 +79,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 </main>
 <script type="application/json" id="data">__DATA__</script>
 <script>
-const {rows, categories, plan, cores, head_owned_qkv, packed_residual} = JSON.parse(document.getElementById('data').textContent);
+const {rows, categories, plan, cores, head_owned_qkv, paired_context, packed_residual, down_column_groups} =
+  JSON.parse(document.getElementById('data').textContent);
 const byId = id => document.getElementById(id);
 const HOST = -2, GLOBAL = -1, SYNC = -3;
 const colors = {weights: '#9c701e', kv: '#5e63b6', activation: '#128773', control: '#ae4682'};
@@ -89,7 +90,10 @@ const node = endpoint => byId('memory' + (endpoint < 0 ? endpoint : '-' + (endpo
 const format = new Intl.NumberFormat('en-US');
 const hex = offset => '0x' + offset.toString(16);
 const descriptions = {
-  'Context gather': 'The output projection PE reads one head group’s BF16 context from the attention core.',
+  'Context gather': paired_context
+    ? 'The output-projection PE reads two packed head groups in one contiguous SRAM copy.'
+    : 'The output-projection PE reads one head group’s BF16 context from the attention core.',
+  'Context pair contribution': 'The attention PE writes the second head group into the upper half of the pair’s SRAM range.',
   'Attention output shard': 'The output projection PE writes completed residual rows to the distribution core.',
   'QKV gather': head_owned_qkv
     ? 'The attention PE reads the prepared Q1 head into its Local SRAM.'
@@ -97,7 +101,10 @@ const descriptions = {
   'KV append': 'The issuing PE appends the new K or V row to the Global KV cache.',
   'Down reduction': 'The down projection PE writes its encoded partial sum to the assigned inbox.',
   'FFN activation shard': 'The gate/up core writes its completed activation range into its collector’s assigned interval.',
-  'FFN input gather': 'The down projection PE reads one collector’s activation range.',
+  'FFN input gather': down_column_groups
+    ? 'The down projection PE fetches the packed blocks that overlap its core’s assigned input columns.'
+    : 'The down projection PE reads one collector’s activation range.',
+  'Down BF16 carry': 'The last PE to finish copies 512 accumulated BF16 rows to the next column group.',
   'FFN activation fallback': 'The gate/up core stores a raw activation block for later reads.',
   'FFN input fallback read': 'The down projection PE reads a raw activation block from its collector.',
   'FFN output shard': packed_residual
@@ -119,9 +126,9 @@ const descriptions = {
   'completion': 'The runtime publishes the completed producer task in calendar SRAM.',
   'predecessor': 'The consumer PE observes the producer’s completion word.',
 };
-const focus = ['QKV gather', 'KV append', 'Context gather', 'Attention output shard', 'Attention residual broadcast',
+const focus = ['QKV gather', 'KV append', 'Context pair contribution', 'Context gather', 'Attention output shard', 'Attention residual broadcast',
   'Attention archive shard', 'Attention archive read',
-  'FFN activation shard', 'FFN input gather', 'FFN output shard', 'Hidden archive read', 'Down reduction',
+  'FFN activation shard', 'FFN input gather', 'Down BF16 carry', 'FFN output shard', 'Hidden archive read', 'Down reduction',
   'Candidate gather'];
 const groups = new Set([...focus, 'Embedding broadcast', 'KV read', 'Hidden broadcast']);
 const slider = byId('slider');
