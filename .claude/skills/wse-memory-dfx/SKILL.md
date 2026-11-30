@@ -5,11 +5,30 @@ description: Generate an offline WSE memory-access animation and its matching Pe
 
 # Replay WSE memory access
 
-Use the Qwen workflow for a full model decode. It records Host uploads and completed kernel copies, including cross-core SRAM and Global copies. For individual scalar loads and stores, local SRAM accesses, or PTO Tile operands, use the [instruction-level capture workflow](#capture-scalar-and-tile-accesses).
+Use the Qwen workflow for Host deployment and completed kernel copies during a full model decode. Use the [instruction-level capture workflow](#capture-scalar-and-tile-accesses) for individual scalar loads and stores, local SRAM accesses, or PTO Tile operands.
+
+## Render an existing Qwen capture
+
+Run from the repository root in the project-local virtual environment. Set `run` to the directory from one successful full decode. Keep `manifest.json`, `layout.json`, `phase_names.json`, `calendar.json`, `chip_swimlane_records.json` and `transfers/` from that run together. Rendering reads the saved data and can run without the model checkpoint.
+
+```bash
+source .venv/bin/activate
+module=examples.wse.host_build_graph.qwen3_1_7b_decode
+run=/path/to/qwen-run
+view="${run%/}-view"
+
+python -m "$module.memory_replay" --run "$run" --output "$view" &&
+  realpath "$view/memory-replay.html" "$view/$(basename "$run")-communication.json"
+```
+
+- Open `memory-replay.html` locally. Press **Play** from **Host initial state** to follow weight and KV uploads. Use **Jump to** for **Output BF16 carry**, **Down BF16 carry** or **FFN input gather**. Select **Every record** to step through individual transfers. **Current record** shows the issuing Core / PE, read or write, source and destination offsets, and payload bytes.
+- Open the companion `*-communication.json` in Perfetto. It aligns copy intervals with the issuing PE's kernel intervals from the same run. Replay steps follow copy completion order. Copies can overlap on the original timeline.
+- Give the user both absolute paths. The HTML embeds its replay data and can be opened offline. Keep the companion JSON beside it so the link to the swimlane works.
+- Use captured payload bytes for Qwen traffic totals. The example instruments explicit copies. Local arithmetic and individual memory operands require the instruction-level workflow.
 
 ## Capture Qwen decode
 
-Run from the checkout root with a C++ toolchain and a project-local virtual environment. For a fresh environment, install the model dependencies and build the WSE simulation target. Use Python 3.10 or later for the Transformers reference.
+For a fresh checkout, install the model dependencies and build the WSE simulation target. Use Python 3.10 or later and a C++ toolchain. If the checkout already has a working wsesim environment, activate it and go directly to the capture command.
 
 ```bash
 python3 -m venv --system-site-packages .venv
@@ -20,43 +39,29 @@ SIMPLER_BUILD_RUNTIMES=host_build_graph python -m pip install \
   --no-build-isolation --config-settings=build.targets=build_package_wsesim -e .
 ```
 
-Set `model` to the original BF16 checkpoint directory with `config.json`, tokenizer files and `model.safetensors.index.json` plus its weights. The model uses 36 cores with four PEs each. Point `reference` at a cache for that checkpoint and reuse it for both inputs. Use a fresh output directory for each capture.
+Set `model` to the original BF16 checkpoint directory with `config.json`, tokenizer files and the weight files listed by `model.safetensors.index.json`. The example uses 36 cores with four PEs each. Reuse a reference cache from that checkpoint for both inputs. Use a fresh output directory for each capture.
 
 ```bash
 module=examples.wse.host_build_graph.qwen3_1_7b_decode
 model=/path/to/Qwen3-1.7B
 reference=build/qwen-reference
+case_name=primary
 mkdir -p outputs/qwen-memory
 run=$(mktemp -d outputs/qwen-memory/run.XXXXXX)
 
-if [ ! -s "$reference/primary.safetensors" ] || \
-   [ ! -s "$reference/alternate.safetensors" ] || \
-   [ ! -s "$reference/prefix.safetensors" ]; then
+if [ ! -s "$reference/$case_name.safetensors" ] || [ ! -s "$reference/prefix.safetensors" ]; then
   python -m "$module.reference" generate --checkpoint "$model" \
     --output "$reference" --threads 16
 fi
 python -m "$module.run" --model "$model" --reference "$reference" \
-  --case primary --level 2 --out "$run"
-python -m "$module.reference" compare --reference "$reference/primary.safetensors" \
-  --actual "$run/actual.safetensors" --output "$run/accuracy.json"
+  --case "$case_name" --level 2 --out "$run" &&
+  python -m "$module.reference" compare --reference "$reference/$case_name.safetensors" \
+    --actual "$run/actual.safetensors" --output "$run/accuracy.json"
 ```
 
-The run captures explicit copy intervals and the PE swimlane together. Level 2 supplies the calendar synchronization records used in the replay. Use the full 28-layer submission and check that `accuracy.json` reports `passed: true` before presenting the animation. For the alternate input, use `--case alternate` and `alternate.safetensors` for comparison.
+Use the full 28-layer submission so the animation includes deployment through token selection. Level 2 adds calendar synchronization to the PE swimlane captured alongside the copies. Once `accuracy.json` reports `passed: true`, use [the render commands](#render-an-existing-qwen-capture) with the generated `run` path. Set `case_name=alternate` to use the second token input.
 
-## Render the same run
-
-For an existing full capture, skip model setup and execution. Activate the checkout's virtual environment, set `module` as above and set `run` to the capture directory. Keep `manifest.json`, `layout.json`, `phase_names.json`, `calendar.json`, `chip_swimlane_records.json` and `transfers/` from the same run together. The renderer joins those records using the issuing task and PE and the run's timestamps.
-
-```bash
-view="${run}-view"
-python -m "$module.memory_replay" --run "$run" --output "$view"
-realpath "$view/memory-replay.html" "$view/$(basename "$run")-communication.json"
-```
-
-- Open `memory-replay.html` in a browser. Play from **Host initial state** to follow weight and KV uploads. Use **Jump to** to inspect a **Down BF16 carry** write or an **FFN input gather** read. Select **Every record** to step through individual transfers and see the issuing Core / PE, direction, source and destination offset ranges, and transferred bytes in **Current record**.
-- Open the companion `*-communication.json` in Perfetto. It aligns the transfer intervals with the issuing PE's kernel interval. Animation steps follow copy completion order, and copies can overlap on the original timeline. Keep both output files together and return their absolute paths.
-- Use completed-copy payload bytes for the model's traffic totals. The totals cover the copies captured by the example. Use instruction-level capture to inspect individual memory operands.
-- To compare two captures with the same input, run `python -m "$module.communication_report" --before "$baseline" --after "$run" --output "$view"`.
+To compare traffic across captures of the same input, run `python -m "$module.communication_report" --before "$baseline" --after "$run" --output "$view"` with `baseline` set to the older capture directory.
 
 ## Capture scalar and Tile accesses
 

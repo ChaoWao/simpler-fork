@@ -17,30 +17,31 @@ attention and fetches one prepared Q1 from its neighbor.
 
 One decoder task spans all 28 layers. After the initial Attention stage,
 each PE advances inside that task using the readiness words for its inputs.
-Each output-projection PE reads both of its context packets in one copy.
-The first head group ends its packet at a fixed boundary in its own SRAM.
-The second group writes its packet starting at the same boundary, so no PE
-has to concatenate them. Each group publishes its byte length after the
-copy. An output-projection PE waits for both lengths and reads exactly the
-occupied interval. The two packets preserve all BF16 values, with three-
-or four-bit exponent deltas, literal exponents and raw BF16 fallback.
-The core begins projection after all four PEs have decoded their inputs.
-Single-layer diagnostics use the 53-byte snapshot representation.
+Each head group stores one lossless packed Context record in its own SRAM.
+The 16 output-projection cores form four K-column groups with four 512-row
+shards each. A core reads only the head records that intersect its columns.
+Its PEs compute the FP32 K-block sums while the preceding column group runs.
+Each PE applies those sums in the original 296-column rounding order and
+passes its 128 BF16 rows to the same PE in the next group. It publishes the
+byte length of a lossless packed record, or writes bare BF16 rows if packing
+would increase the size. The packed receive slots and their decoded rows
+occupy separate ranges at the end of the output-input scratch, beyond the
+decoded Context. The last group adds the residual and retains the rows locally.
+Single-layer diagnostics use row shards and the 53-byte Context records.
 
-The projection adds the residual and sends packed 128-row packets to
-four statically assigned SRAM ranges, one for each FFN PE's input lane.
-Each producer core publishes its packet after copying it. A PE acquires
-its lane as soon as all four contributing cores have published, reads it
-and decodes the lane and its RMS partial.
-In full decode, each attention and hidden residual owner computes the RMS
-partial for its 512 rows once. It packs that float and the BF16 values into
-a contiguous range in the opposite half of its fallback buffer, then publishes
-the byte length in the lane's synchronization word. Consumers read a single
-packet even when its exponent range requires raw BF16. The four PEs combine
-the partials in lane order before normalizing the input.
+In full decode, each attention and Down residual owner packs and publishes
+its 512 BF16 values independently. For each residual vector, the owner of
+lane 0 combines the four RMS partials in lane order and publishes one scale
+in shared synchronization SRAM. Consumers copy and decode their lane before
+checking that scale. Each retains the raw lane for its later residual add
+and applies the scale and gamma locally.
 
-Gate/up uses 36 cores and rotates surplus tiles across PEs. In full decode,
-each PE encodes its own completed activation tiles. The uploader joins those
+Gate/up uses 36 cores and rotates surplus tiles across PEs. A PE with its
+normalized lane ready can compute one K block of up to 296 columns while other local
+lanes arrive. The block never reads outside this PE's lane. Its FP32 partials
+stay in the PE's slice of the temporary logits buffer. Each projection folds
+the K blocks and rounds to BF16 in column order. In full decode each PE
+encodes its own completed activation tiles. The uploader joins those
 records in original tile order and writes the shard into a fixed slot on
 its collector.
 The collector PE waits for all nine producers and stores their activation records
@@ -58,16 +59,13 @@ The partial sums occupy disjoint spans of the vocabulary scratch. Each group's
 four PEs apply the original rounding sequence to its carry and the last PE
 sends the 512 BF16 rows to the next group in one copy.
 
-The attention output projection assembles each core's four 32-row blocks in one contiguous
-SRAM interval. The last PE to publish a block sends the 128 rows to the
-lane owner in one copy. Full decode sends raw BF16 shards and encodes the
-combined lane once at its owner. Each core in the final Down column group
+Each core in the final Down column group
 owns its complete output lane. It adds the residual and packs the lane locally
 for the next layer. Single-layer diagnostics use row shards and fixed-size compressed packets.
 
 After layer 0, QKV and Attention also run inside the decoder task. Each
-QKV PE begins preparing its input as soon as the four Down packets
-for its residual lane are ready. Each Attention leader waits for the
+QKV PE begins reading as soon as the Down owner publishes its residual lane.
+Each Attention leader waits for the
 Q0 and Q1 operands before scoring. Each PE checks for K and V readiness
 before reading the page that contains the new token. Historical KV pages
 can be read while the append is in flight. Each first-layer attention task
@@ -89,12 +87,12 @@ fixed 53-byte FFN archive and raw fallback.
 
 The chip's shared synchronization SRAM contains separate application and
 calendar regions. The per-layer application words track packet publication,
-attention residual lanes, FFN collectors, hidden residual lanes, QKV heads
+attention and hidden residual lanes and their RMS scales, FFN collectors, QKV heads
 and attention heads. The packet uploader clears its word after copying.
 Down clears the attention residual words after all collector inputs are
 ready. Vocabulary clears the earlier layer words once the final input
-lanes are ready. Token selection clears the final residual and candidate
-words after all vocabulary cores have published.
+lanes are ready. Token selection clears the final residual, the shared RMS
+scales and the candidate words after all vocabulary cores have published.
 
 ## Validate capacity and inspect the run
 

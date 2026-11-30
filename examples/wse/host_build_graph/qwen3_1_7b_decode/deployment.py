@@ -16,6 +16,8 @@ from contextlib import ExitStack
 import torch
 from safetensors import safe_open
 
+from .output_projection import OUTPUT_COLUMN_CUTS
+
 CORES, LAYERS, HIDDEN, HEAD, KV_HEADS, CONTEXT = 36, 28, 2048, 128, 8, 512
 VOCAB = 151936
 INTERMEDIATE = 6144
@@ -23,7 +25,7 @@ ARCHIVE_BYTES_PER_BLOCK = 49
 CONTEXT_ARCHIVE_BYTES_PER_BLOCK = 53
 FFN_ARCHIVE_BYTES_PER_BLOCK = 53
 HIDDEN_ARCHIVE_RANK = 5
-SYNC_ROLES = 23
+SYNC_ROLES = 26
 METADATA_BYTES = 8192
 SCRATCH_OFFSET = 96 << 20
 PHASES = (
@@ -197,8 +199,12 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False):
                     for name in ("q_norm", "k_norm"):
                         put(weights, name, attention + f"{name}.weight")
             if role % OUTPUT_RANK_STRIDE == 0:
-                start = role // OUTPUT_RANK_STRIDE * OUTPUT_ROWS_PER_CORE
-                put(weights, "output", attention + "o_proj.weight", 0, start, start + OUTPUT_ROWS_PER_CORE)
+                index = role // OUTPUT_RANK_STRIDE
+                group, lane = divmod(index, 4)
+                rows = DOWN_ROWS if head_owned_qkv else OUTPUT_ROWS_PER_CORE
+                start = (lane if head_owned_qkv else index) * rows
+                columns = OUTPUT_COLUMN_CUTS[group : group + 2] if head_owned_qkv else None
+                put(weights, "output", attention + "o_proj.weight", 0, start, start + rows, columns)
         widths = ffn_widths(layer)
         meta.down_cuts[layer][:] = down_column_cuts(layer)
         weights.ffn_width = widths[core]

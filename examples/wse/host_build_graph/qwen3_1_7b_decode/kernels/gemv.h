@@ -99,12 +99,13 @@ struct Projection {
     }
 
     template <typename Round>
-    void finish(unsigned step, Round round, float *result) {
+    void finish(unsigned step, Round round, float *result, const float *prepared = nullptr, unsigned prepared_col = 0) {
         unsigned next_boundary = 1;
         float prior[32]{};
         for (unsigned begin = 0; begin < columns; begin += step) {
             float sum[32]{};
-            accumulate(begin, std::min(columns, begin + step), next_boundary, sum);
+            if (prepared && begin == prepared_col) std::copy_n(prepared, 32, sum);
+            else accumulate(begin, std::min(columns, begin + step), next_boundary, sum);
             for (unsigned n = 0; n < 32; ++n) {
                 prior[n] = round(prior[n] + sum[n]);
                 acc.SetElement(n, 0, prior[n]);
@@ -118,8 +119,8 @@ struct Projection {
 template <typename Round>
 inline void project(
     const BF16 *weights, const BF16 *x, unsigned k, unsigned first, Scratch::Panel (&stage)[2], float *result,
-    unsigned step, Round round, const unsigned *column_boundaries = nullptr
+    unsigned step, Round round, const float *prepared = nullptr, unsigned prepared_col = 0
 ) {
-    Projection(weights + first * k, x, k, stage, column_boundaries).finish(step, round, result);
+    Projection(weights + first * k, x, k, stage, nullptr).finish(step, round, result, prepared, prepared_col);
 }
 }  // namespace qwen::gemv

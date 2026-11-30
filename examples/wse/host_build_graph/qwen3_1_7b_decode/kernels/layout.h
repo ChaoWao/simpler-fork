@@ -24,7 +24,7 @@ constexpr unsigned MAX_FFN = 192;
 constexpr unsigned INTERMEDIATE = 6144;
 constexpr unsigned MAX_VOCAB = 4224;
 constexpr unsigned SYNC_READY_OFFSET = 0;
-constexpr unsigned SYNC_ROLES = 23;
+constexpr unsigned SYNC_ROLES = 26;
 constexpr unsigned SYNC_BYTES = SYNC_READY_OFFSET + LAYERS * SYNC_ROLES * CORES * PES * sizeof(uint32_t);
 constexpr unsigned METADATA_BYTES = 8192;
 constexpr uint64_t SCRATCH_OFFSET = 96ULL << 20;
@@ -53,6 +53,11 @@ constexpr unsigned VOCAB_PE_DONE = 19;
 constexpr unsigned VOCAB_CORE_DONE = 20;
 constexpr unsigned FFN_RANGE_READY = 21;
 constexpr unsigned DOWN_CARRY_READY = 22;
+constexpr unsigned HIDDEN_RMS_READY = 23;
+constexpr unsigned ATTENTION_RMS_READY = 24;
+constexpr unsigned OUTPUT_CARRY_READY = 25;
+constexpr unsigned PROJECTION_ROUND_STEP = 296;
+constexpr unsigned OUTPUT_COLUMN_CUTS[] = {0, 592, 1184, 1776, HIDDEN};
 constexpr unsigned DOWN_ROUND_STEP = 324;
 constexpr unsigned CANDIDATE_ID_BITS = 18;
 constexpr unsigned CANDIDATE_BYTES = (16 + CANDIDATE_ID_BITS + 7) / 8;
@@ -65,6 +70,9 @@ inline bool owns_down_rows(unsigned rank) { return rank < QKV_CORES && rank % OU
 enum Phase : uint32_t { EMBED, QKV, ATTENTION, O_FFN_DOWN, VOCAB, LOCAL_BEST, GREEDY, PHASE_COUNT };
 constexpr unsigned DOWN_LOCAL_COMPUTE = PHASE_COUNT;
 constexpr unsigned DOWN_CHUNK_COMPUTE = DOWN_LOCAL_COMPUTE + 1;
+constexpr unsigned MAX_DOWN_CHUNKS = 5;
+constexpr unsigned GATE_UP_EARLY_COMPUTE = DOWN_CHUNK_COMPUTE + (1u << MAX_DOWN_CHUNKS) - 1;
+constexpr unsigned OUTPUT_COLUMN_COMPUTE = GATE_UP_EARLY_COMPUTE + 1;
 
 // All offsets are bytes relative to the owning Core's local window.
 struct LayerWeights {
