@@ -91,6 +91,7 @@ const node = endpoint => byId('memory' + (endpoint < 0 ? endpoint : '-' + (endpo
 const format = new Intl.NumberFormat('en-US');
 const hex = offset => '0x' + offset.toString(16);
 const descriptions = {
+  'Embedding broadcast': 'The token’s embedding owner sends the vector to each Core that computes its first-layer projections.',
   'Context gather': output_context_slices
     ? 'The output-projection PE reads the packed Context columns used by its core. Heads that span two groups have one record per group.'
     : output_column_cuts.length
@@ -145,12 +146,12 @@ const descriptions = {
   'completion': 'The runtime publishes the completed producer task in calendar SRAM.',
   'predecessor': 'The consumer PE observes the producer’s completion word.',
 };
-const focus = ['QKV gather', 'QKV BF16 carry', 'KV append', 'Context pair contribution', 'Context gather', 'Output BF16 carry', 'Output residual refetch',
+const focus = ['Embedding broadcast', 'QKV gather', 'QKV BF16 carry', 'KV append', 'Context pair contribution', 'Context gather', 'Output BF16 carry', 'Output residual refetch',
   'Attention output shard', 'Attention residual broadcast',
   'Attention archive shard', 'Attention archive read', 'Attention residual slice', 'Gate/up BF16 carry', 'Attention residual read for Down',
   'FFN activation shard', 'FFN input gather', 'Down BF16 carry', 'FFN output shard', 'Hidden archive read', 'Down reduction',
   'Candidate gather'];
-const groups = new Set([...focus, 'Embedding broadcast', 'KV read', 'Hidden broadcast']);
+const groups = new Set([...focus, 'KV read', 'Hidden broadcast']);
 const slider = byId('slider');
 const jump = byId('jump');
 const deployed = new Map();
@@ -249,6 +250,15 @@ function rowDetails(record) {
     const last = first + output_carry_pes - 1;
     result.push([first === last ? 'Destination PE' : 'Destination PEs', first === last ? String(first) : first + '–' + last],
       ['Encoding', bytes < 256 * output_carry_pes ? 'Packed BF16' : 'BF16']);
+  }
+  if (categories[type] === 'Embedding broadcast' && semantic?.[2]) {
+    const [encoding, raw] = semantic[2];
+    result.push(['Encoding', encoding], ['Unpacked vector', format.format(raw) + ' B']);
+  }
+  if (categories[type] === 'KV read' && semantic?.[2]) {
+    const [operand, prefetched, early] = semantic[2];
+    result.push(['KV operand', operand]);
+    if (prefetched) result.push(['Prefetch', early ? 'Started before softmax was ready' : 'Before softmax acquire']);
   }
   if (categories[type] === 'Gate/up BF16 carry') {
     const [encoding, fragments] = semantic?.[2] ?? ['BF16', []];

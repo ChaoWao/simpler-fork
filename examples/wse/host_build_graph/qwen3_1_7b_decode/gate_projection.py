@@ -29,17 +29,29 @@ def ffn_row_bounds(layer):
     return boundaries
 
 
+def down_lane_core(layer, lane):
+    root = (4 * layer + layer % 4) % CORES
+    return (root + 25 + 2 * lane) % CORES
+
+
 def gate_partners(layer):
-    # Rotate the singleton and which physical core receives the carry while
-    # keeping contiguous row pairs in their original collector band.
+    # Each nine-core band contains one rotating singleton and four contiguous pairs.
     layout = ((0, 3, 1), (3, 4, 0), (1, 4, 1), (3, 1, 1))
+    owners = [down_lane_core(layer, lane) for lane in range(PES)]
+    first_lanes = (GATE_COLUMN_SPLIT + LANE_ROWS // 2) // LANE_ROWS
+    first_owners, last_owners = owners[:first_lanes], owners[first_lanes:]
     partners = [0] * CORES
     for band, (shift, step, direction) in enumerate(layout):
         start = band * 9
         singleton = start + 2 * ((shift + step * layer) % 5)
         pairs = [core for core in range(start, start + 9) if core != singleton]
         for a, b in zip(pairs[::2], pairs[1::2], strict=True):
-            low, high = (a, b) if layer % 2 == direction else (b, a)
+            if a in first_owners or b in last_owners:
+                low, high = a, b
+            elif b in first_owners or a in last_owners:
+                low, high = b, a
+            else:
+                low, high = (a, b) if layer % 2 == direction else (b, a)
             partners[low] = high + 1
             partners[high] = -(low + 1)
     return partners
@@ -58,8 +70,7 @@ def gate_input_span(partner, cut, lane):
 
 def down_residual_refetches(layer, partners, cut, lane):
     """Missing raw residual intervals keyed by the final Down issuer."""
-    root = (4 * layer + layer % 4) % CORES
-    core = (root + 25 + 2 * lane) % CORES
+    core = down_lane_core(layer, lane)
     partner = partners[core]
     if not partner:
         return {}
@@ -96,11 +107,10 @@ def gate_carry_fragments(word, rows, packed):
     return sizes if all(size <= limit for size, limit in zip(sizes, raw, strict=True)) else ()
 
 
-def down_collectors(layer):
+def down_collectors(layer, partners):
     width = CORES // PES
     result = []
     root = (4 * layer + layer % 4) % CORES
-    partners = gate_partners(layer)
     widths = ffn_widths(layer)
     for group in range(PES):
         cores = [(root + 2 * (group * PES + lane) + 1) % CORES for lane in range(PES)]

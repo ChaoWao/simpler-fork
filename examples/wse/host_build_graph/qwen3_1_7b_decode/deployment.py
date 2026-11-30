@@ -16,8 +16,8 @@ from contextlib import ExitStack
 import torch
 from safetensors import safe_open
 
-from .gate_projection import GATE_COLUMN_SPLIT, down_collectors, ffn_widths, gate_partners
-from .output_projection import OUTPUT_COLUMN_CUTS, QKV_COLUMN_CUTS
+from .gate_projection import GATE_COLUMN_SPLIT, down_collectors, down_lane_core, ffn_widths, gate_partners
+from .output_projection import OUTPUT_COLUMN_CUTS, QKV_COLUMN_CUTS, output_rank, output_tail_ranks
 
 CORES, LAYERS, HIDDEN, HEAD, KV_HEADS, CONTEXT = 36, 28, 2048, 128, 8, 512
 VOCAB = 151936
@@ -109,6 +109,7 @@ class Scratch(ct.Structure):
             ("gate_records", ct.c_uint8 * (12 * 66)),
             ("gate_wire", ct.c_uint8 * 1536),
             ("gate_lengths", ct.c_uint16 * 4),
+            ("output_column_input", ct.c_uint16 * HIDDEN),
         ]
     )
 
@@ -123,7 +124,7 @@ def root_core(layer):
 
 def hidden_archive_core(layer, lane, column_groups=False):
     if column_groups:
-        return (root_core(layer) + 2 * (12 + lane) + 1) % CORES
+        return down_lane_core(layer, lane)
     return (root_core(layer) + lane * (QKV_CORES // 4) + HIDDEN_ARCHIVE_RANK) % CORES
 
 
@@ -207,23 +208,22 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initi
         if role < QKV_CORES:
             head, lane = divmod(role, 4)
             attention = prefix + "self_attn."
-            put_qkv_weights(
-                put, weights, attention, head, lane, head_owned_qkv, head_owned_qkv and layer > initial_layer
-            )
-            if role % OUTPUT_RANK_STRIDE == 0:
-                index = role // OUTPUT_RANK_STRIDE
-                group, lane = divmod(index, 4)
+            partitioned = head_owned_qkv and layer > initial_layer
+            put_qkv_weights(put, weights, attention, head, lane, head_owned_qkv, partitioned)
+            index = role // OUTPUT_RANK_STRIDE
+            group, lane = divmod(index, 4)
+            if role == output_rank(group, lane, 4, output_tail_ranks(partitioned)):
                 rows = DOWN_ROWS if head_owned_qkv else OUTPUT_ROWS_PER_CORE
                 start = (lane if head_owned_qkv else index) * rows
                 columns = OUTPUT_COLUMN_CUTS[group : group + 2] if head_owned_qkv else None
                 put(weights, "output", attention + "o_proj.weight", 0, start, start + rows, columns)
         widths = ffn_widths(layer)
         meta.down_cuts[layer][:] = down_column_cuts(layer)
-        meta.ffn_collectors[layer][:] = down_collectors(layer)
         weights.ffn_width = widths[core]
         start = sum(widths[:core])
         partners = gate_partners(layer) if head_owned_qkv else [0] * CORES
         meta.gate_partners[layer][:] = partners
+        meta.ffn_collectors[layer][:] = down_collectors(layer, partners)
         partner = partners[core]
         stop = start + widths[core]
         columns = None

@@ -46,6 +46,7 @@ from .output_projection import (
     output_core,
     output_packet_pes,
     output_residual_refetches,
+    output_tail_ranks,
     packed_columns,
     qkv_carry_sizes,
     qkv_columns,
@@ -119,7 +120,7 @@ def down_weight_coverage(name, shards, shape, column_cuts):
     require(observed == expected, f"{name} Down tile placement")
 
 
-def output_weight_coverage(name, shards, shape, cuts):
+def output_weight_coverage(name, shards, shape, cuts, tail_ranks):
     layer = int(name.split(".")[2])
     root = (4 * layer + layer % 4) % 36
     require(
@@ -133,7 +134,7 @@ def output_weight_coverage(name, shards, shape, cuts):
         "Invalid output column coverage",
     )
     expected = {
-        (output_core(root, 36, group, lane, 4), lane * 512, (lane + 1) * 512, (lo, hi), (hi - lo) * 1024)
+        (output_core(root, 36, group, lane, 4, tail_ranks), lane * 512, (lane + 1) * 512, (lo, hi), (hi - lo) * 1024)
         for group, (lo, hi) in enumerate(zip(cuts, cuts[1:]))
         for lane in range(4)
     }
@@ -201,18 +202,34 @@ def gate_weight_coverage(name, shards, shape, placement, cut):
     require(observed == expected, f"{name} Gate/up tile placement")
 
 
+def check_gate_placement(layers, gate, cut):
+    require(cut == GATE_COLUMN_SPLIT and len(gate) == len(layers), "Gate/up cuts or layer count")
+    for layer, partners in zip(layers, gate, strict=True):
+        require(
+            list(map(abs, partners)) == list(map(abs, gate_partners(layer))),
+            "Gate/up pair membership",
+        )
+        require(
+            all(not peer or partners[abs(peer) - 1] * peer < 0 for peer in partners),
+            "Gate/up pair must cover both column ranges",
+        )
+
+
 def checkpoint(root, reference, layout, manifest):
     head_owned = manifest.get("head_owned_qkv", False)
     column_cuts = manifest.get("down_column_cuts", ())
     output_cuts = manifest.get("output_column_cuts", ())
+    output_tails = manifest.get("output_tail_ranks", ())
     qkv_cuts = manifest.get("qkv_column_cuts", ())
     gate = manifest.get("gate_columns", ())
     gate_cut = manifest.get("gate_column_split", 0)
     if gate:
-        require(
-            gate_cut == GATE_COLUMN_SPLIT and gate == [gate_partners(layer) for layer in manifest["layers"]],
-            "Gate/up placement differs from deployed plan",
-        )
+        check_gate_placement(manifest["layers"], gate, gate_cut)
+    require(
+        not output_tails
+        or output_tails == [output_tail_ranks(layer != manifest["layers"][0]) for layer in manifest["layers"]],
+        "Output residual ownership differs from QKV placement",
+    )
     index = read(root / "model.safetensors.index.json")["weight_map"]
     manifest = read(reference / "manifest.json")
     tensors = {}
@@ -242,7 +259,8 @@ def checkpoint(root, reference, layout, manifest):
             down_weight_coverage(name, shards, shape, column_cuts)
             continue
         if output_cuts and name.endswith("self_attn.o_proj.weight"):
-            output_weight_coverage(name, shards, shape, output_cuts)
+            tail_ranks = output_tails[int(name.split(".")[2])] if output_tails else ()
+            output_weight_coverage(name, shards, shape, output_cuts, tail_ranks)
             continue
         partitioned_qkv = bool(qkv_cuts and name.startswith("model.layers.") and int(name.split(".")[2]) > 0)
         if partitioned_qkv and name.endswith(
@@ -303,7 +321,9 @@ def kernel_layout(layout):
     fields = [f["name"] for f in layout["scratch"] if not f["name"].endswith("_alignment")]
     require(all(re.fullmatch(r"[a-z_][a-z_0-9]*", f) for f in fields), "Unexpected scratch field")
     expressions = {
-        "scratch_bytes": "sizeof(Scratch)",
+        "scratch_bytes": "sizeof(Scratch)"
+        if "output_column_input" in fields
+        else "(offsetof(Scratch, output_column_input) + 63) / 64 * 64",
         "metadata_bytes": "sizeof(Metadata)",
         "scratch_offset": "SCRATCH_OFFSET",
         "sync_bytes": "SYNC_BYTES",
@@ -617,7 +637,7 @@ def local_projection_lifetimes(
                 check_local_projection_records(slots.pop(base + group * 4, []), range(start, start + width))
 
 
-def context_lifetimes(slots, layers, cores, pes, roles, output_cuts=(), sliced_context=False):
+def context_lifetimes(slots, layers, cores, pes, roles, output_cuts=(), sliced_context=False, output_tails=()):
     for layer in range(layers):
         root = (4 * layer + layer % 4) % cores
         for head in range(8):
@@ -645,7 +665,7 @@ def context_lifetimes(slots, layers, cores, pes, roles, output_cuts=(), sliced_c
             )
             receives = [r for r in rows if not r[4]]
             readers = (
-                context_readers(output_cuts, head, root, cores, pes)
+                context_readers(output_cuts, head, root, cores, pes, output_tails[layer] if output_tails else ())
                 if output_cuts
                 else {((root + rank) % cores, head % pes) for rank in range(0, 32, 2)}
             )
@@ -674,13 +694,13 @@ def check_output_carry_word(rows, source, target, members):
     )
 
 
-def output_carry_lifetimes(slots, layers, cores, pes, roles, carry_pes):
+def output_carry_lifetimes(slots, layers, cores, pes, roles, carry_pes, output_tails):
     for layer in range(layers):
         root = (4 * layer + layer % 4) % cores
         for group in range(1, pes):
             for lane in range(pes):
                 source = output_core(root, cores, group - 1, lane, pes)
-                target = output_core(root, cores, group, lane, pes)
+                target = output_core(root, cores, group, lane, pes, output_tails[layer] if output_tails else ())
                 base = ((layer * roles + 25) * cores + target) * pes * 4
                 for slot, first in enumerate(range(0, pes, carry_pes)):
                     check_output_carry_word(
@@ -695,6 +715,7 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
     head_owned = manifest.get("head_owned_qkv", False)
     paired_context = manifest.get("paired_context", False)
     output_cuts = manifest.get("output_column_cuts", ())
+    output_tails = manifest.get("output_tail_ranks", ())
     qkv_cuts = manifest.get("qkv_column_cuts", ())
     shared_rms = manifest.get("shared_hidden_rms", False)
 
@@ -725,7 +746,9 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
                 (root + rank) % cores for rank in range(32) if not qkv_cuts or qkv_input_span(rank, lane, qkv_cuts, pes)
             }
             packet = (owner, lane, readers) if packed_residual else None
-            refetches = output_residual_refetches(root, cores, lane, pes, qkv_cuts, output_cuts)
+            refetches = output_residual_refetches(
+                root, cores, lane, pes, qkv_cuts, output_cuts, output_tails[layer] if output_tails else ()
+            )
             check(offset, 4, len(readers), packet, refetches.keys(), qkv_cuts)
         for head in range(8):
             leader = (root + head * pes) % cores
@@ -739,16 +762,28 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
                 offset = ((layer * roles + 18) * cores + leader) * pes * 4
                 check(offset, pes, 16)
     if paired_context or output_cuts:
-        context_lifetimes(slots, layers, cores, pes, roles, output_cuts, manifest.get("output_context_slices", False))
+        context_lifetimes(
+            slots, layers, cores, pes, roles, output_cuts, manifest.get("output_context_slices", False), output_tails
+        )
     if output_cuts:
-        output_carry_lifetimes(slots, layers, cores, pes, roles, output_carry_pes(manifest, pes))
+        output_carry_lifetimes(slots, layers, cores, pes, roles, output_carry_pes(manifest, pes), output_tails)
     if qkv_cuts:
         qkv_carry_lifetimes(slots, layers, cores, pes, roles)
     if shared_rms:
         residual_rms_lifetimes(slots, manifest["hidden_archive_cores"], cores, pes, roles, 23, qkv_cuts)
     if manifest.get("shared_attention_rms"):
         attention_cores = [
-            [attention_lane_core((4 * layer + layer % 4) % cores, cores, lane, pes, output_cuts) for lane in range(pes)]
+            [
+                attention_lane_core(
+                    (4 * layer + layer % 4) % cores,
+                    cores,
+                    lane,
+                    pes,
+                    output_cuts,
+                    output_tails[layer] if output_tails else (),
+                )
+                for lane in range(pes)
+            ]
             for layer in range(layers)
         ]
         residual_rms_lifetimes(
@@ -760,6 +795,7 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
             24,
             gate=manifest.get("gate_columns", ()),
             cut=manifest.get("gate_column_split", 0),
+            last_publisher=manifest.get("attention_rms_last_publisher", False),
         )
     if tail:
         layer = layers - 1
@@ -795,10 +831,14 @@ def qkv_carry_lifetimes(slots, layers, cores, pes, roles):
             )
 
 
-def residual_rms_lifetimes(slots, archive_cores, cores, pes, roles, role, qkv_cuts=(), *, gate=(), cut=0):
+def residual_rms_lifetimes(
+    slots, archive_cores, cores, pes, roles, role, qkv_cuts=(), *, gate=(), cut=0, last_publisher=False
+):
+    def address(layer, owner, slot):
+        return (((layer * roles + role) * cores + owner) * pes + slot) * 4
+
     def check(layer, owner, lane, publisher, consumers, reset):
-        address = (((layer * roles + role) * cores + owner) * pes + lane) * 4
-        rows = slots.pop(address, [])
+        rows = slots.pop(address(layer, owner, lane), [])
         [store] = [r for r in rows if r[4] and r[5]]
         [clear] = [r for r in rows if r[4] and not r[5]]
         loads = [r for r in rows if not r[4]]
@@ -815,9 +855,28 @@ def residual_rms_lifetimes(slots, archive_cores, cores, pes, roles, role, qkv_cu
 
     last = len(archive_cores) - 1
     sink = (4 * last + last % 4) % cores
-    for layer, (scale_core, *peers) in enumerate(archive_cores):
+    for layer, owners in enumerate(archive_cores):
+        scale_core = owners[0]
         source = scale_core, 0
-        partials = [check(layer, owner, pe, (owner, pe), {source}, (owner, pe))[1] for pe, owner in enumerate(peers, 1)]
+        reducer = source
+        if last_publisher:
+            rows = slots.pop(address(layer, scale_core, 2), [])
+            increments = [row for row in rows if row[4] and row[5]]
+            [clear] = [row for row in rows if row[4] and not row[5]]
+            require(
+                len(rows) == pes + 1
+                and sorted(row[5] for row in increments) == list(range(1, pes + 1))
+                and {row[2:4] for row in increments} == {(owner, pe) for pe, owner in enumerate(owners)}
+                and clear[2:4] == source
+                and max(row[0] for row in increments) <= clear[0],
+                "Attention RMS arrivals",
+            )
+            [reducer] = [row[2:4] for row in increments if row[5] == pes]
+        first_lane = 0 if last_publisher else 1
+        partials = [
+            check(layer, owner, max(pe, 1), (owner, pe), {reducer}, (owner, pe))[1]
+            for pe, owner in enumerate(owners[first_lane:], first_lane)
+        ]
         root = (4 * layer + layer % 4) % cores
         following = (4 * (layer + 1) + (layer + 1) % 4) % cores
         readers = {
@@ -829,8 +888,8 @@ def residual_rms_lifetimes(slots, archive_cores, cores, pes, roles, role, qkv_cu
             if not gate or gate_input_span(gate[layer][core], cut, pe)
         }
         reset = source if role == 24 else (sink, sink % pes)
-        scale, _ = check(layer, scale_core if role == 24 else root, 0, source, readers, reset)
-        require(max(partials) <= scale, "Hidden RMS publication precedes one of its partials")
+        scale, _ = check(layer, scale_core if role == 24 else root, 0, reducer, readers, reset)
+        require(max(partials) <= scale, "RMS publication precedes one of its partials")
 
 
 def residual_rms_scope(word_layer, owner, write, value, cores, role):
@@ -892,6 +951,21 @@ def binary_word_lifetimes(slots, width, pe_count, core_count, roles, archive_pul
             require(all(publish[0] <= end <= clear[0] for end, _ in reads), "Kernel word reused before all consumers")
 
 
+def check_attention_softmax_words(slots, geometry, width, manifest):
+    if not manifest.get("cached_attention_exponents"):
+        return
+    layers, cores, pes, roles = geometry
+    expected = set()
+    for layer in range(layers):
+        root = (4 * layer + layer % 4) % cores
+        for head in range(8):
+            core = (root + head * pes) % cores
+            base = ((layer * roles + 2) * cores + core) * pes
+            expected.update((base + (layer + head + h) % pes) * width for h in range(2))
+    actual = {offset for offset in slots if offset // (width * cores * pes) % roles == 2}
+    require(actual == expected, "Attention softmax words differ from the head placement")
+
+
 def column_lifetimes(slots, geometry, manifest):
     layers, cores, pes, roles = geometry
     cuts = manifest["down_column_cuts"]
@@ -930,7 +1004,7 @@ def column_lifetimes(slots, geometry, manifest):
         width = cores // pes
         if collectors:
             expected = (
-                down_collectors(layer)
+                down_collectors(layer, manifest["gate_columns"][layer])
                 if ffn_coalesced
                 else [
                     min((c for c in group if c // width == lane), default=group[0]) for lane, group in enumerate(actors)
@@ -1132,11 +1206,26 @@ def kernel_sync(run, capacity, manifest, coalesced):
                     or (stage == 7 and role == 12)
                 )
             )
+            softmax_word = role == 2 and manifest.get("cached_attention_exponents")
+            deferred_local_clear = (
+                (
+                    manifest.get("output_tail_ranks")
+                    and 7 <= role <= 10
+                    or manifest.get("packed_embedding")
+                    and role == 0
+                    or softmax_word
+                )
+                and write
+                and not value
+                and layer == layer_count - 1
+                and stage == 4
+            )
             if lane_archive and role == 10 and clears_finished_phase:
                 require(owner == (core - 1) % core_count, "Down projection reset the wrong output projection word")
             require(
                 (
                     word_layer == layer
+                    or deferred_local_clear
                     or column_groups
                     and role == 12
                     and write
@@ -1147,17 +1236,27 @@ def kernel_sync(run, capacity, manifest, coalesced):
                 "Kernel word accessed by wrong layer or Core",
             )
             require(value in (0, 1), "Unexpected synchronization value")
+            require(not softmax_word or deferred_local_clear or stage == 2, "Attention softmax synchronization stage")
             if write and value:
                 require(author == pe, "Ready word published by wrong PE")
             slots[offset].append((beg, end, pe, write, value))
     require(set(per_layer) == set(range(layer_count)), "Missing kernel sync layer")
     binary_word_lifetimes(slots, width, pe_count, core_count, roles, archive_pull and not column_groups)
+    check_attention_softmax_words(slots, (layer_count, core_count, pe_count, roles), width, manifest)
     observed = slots.keys() | lane_slots.keys()
     output_cuts = manifest.get("output_column_cuts", ())
+    output_tails = manifest.get("output_tail_ranks", ())
     if lane_archive:
         attention_owners = [
             [
-                attention_lane_core((4 * layer + layer % 4) % core_count, core_count, lane, pe_count, output_cuts)
+                attention_lane_core(
+                    (4 * layer + layer % 4) % core_count,
+                    core_count,
+                    lane,
+                    pe_count,
+                    output_cuts,
+                    output_tails[layer] if output_tails else (),
+                )
                 for lane in range(pe_count)
             ]
             for layer in range(layer_count)

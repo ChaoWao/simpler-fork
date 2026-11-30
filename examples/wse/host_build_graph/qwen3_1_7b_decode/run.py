@@ -42,13 +42,12 @@ from .deployment import (
     SYNC_ROLES,
     VOCAB,
     Scratch,
-    down_collectors,
     hidden_archive_core,
     root_core,
     upload_weights,
 )
 from .gate_projection import GATE_COLUMN_SPLIT
-from .output_projection import QKV_COLUMN_CUTS
+from .output_projection import QKV_COLUMN_CUTS, output_tail_ranks
 
 SYNC_BYTES = LAYERS * SYNC_ROLES * CORES * 4 * 4
 KERNELS = Path(__file__).resolve().parent / "kernels"
@@ -381,17 +380,20 @@ def run(options):
                 "down_column_groups": len(layers) > 1,
                 "down_chunk_schedule": len(layers) > 1,
                 "packed_down_carry": len(layers) > 1,
-                "ffn_collectors": [down_collectors(layer) for layer in layers] if len(layers) > 1 else [],
+                "ffn_collectors": [list(meta[0].ffn_collectors[layer]) for layer in layers] if len(layers) > 1 else [],
                 "down_column_cuts": [list(cuts) for cuts in meta[0].down_cuts] if len(layers) > 1 else [],
                 "packed_residual": len(layers) > 1,
                 "shared_hidden_rms": len(layers) > 1,
                 "shared_attention_rms": len(layers) > 1,
+                "cached_attention_exponents": len(layers) > 1,
+                "attention_rms_last_publisher": len(layers) > 1,
                 "gate_up_early_compute": len(layers) > 1,
                 "gate_columns": [list(meta[0].gate_partners[layer]) for layer in layers] if len(layers) > 1 else [],
                 "gate_column_split": GATE_COLUMN_SPLIT if len(layers) > 1 else 0,
                 "packed_gate_carry": len(layers) > 1,
                 "ffn_coalesced_upload": len(layers) > 1,
                 "head_owned_qkv": len(layers) > 1,
+                "packed_embedding": len(layers) > 1,
                 "qkv_chunk_schedule": len(layers) > 1,
                 "qkv_column_cuts": QKV_COLUMN_CUTS if len(layers) > 1 else (),
                 "qkv_rotary_reuse": len(layers) > 1,
@@ -404,7 +406,11 @@ def run(options):
                 "resident_tail": len(layers) > 1,
                 "output_carry_pes": 2 if len(layers) > 1 else 0,
                 "output_context_slices": len(layers) > 1,
+                "output_context_chunk_schedule": len(layers) > 1,
                 "output_column_cuts": list(OUTPUT_COLUMN_CUTS) if len(layers) > 1 else [],
+                "output_tail_ranks": [output_tail_ranks(layer > layers[0]) for layer in layers]
+                if len(layers) > 1
+                else [],
                 "hidden_input": "compact_archive_pull",
                 "case": options.case,
                 "token_id": token,

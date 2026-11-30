@@ -14,6 +14,12 @@ QKV_COLUMN_CUTS = (0, 888, 2048)
 CONTEXT_HEAD_COLUMNS = 256
 
 
+def output_tail_ranks(partitioned_qkv):
+    width = QKV_COLUMN_CUTS[-1] // 4
+    prefix_lanes = (QKV_COLUMN_CUTS[1] + width // 2) // width
+    return [24 + 2 * lane + (partitioned_qkv and lane < prefix_lanes) for lane in range(4)]
+
+
 def context_segments(cuts, head, word):
     """Return column and byte ranges for the records published by one Context head."""
     begin = head * CONTEXT_HEAD_COLUMNS
@@ -45,33 +51,41 @@ def qkv_input_span(rank, lane, cuts, pes):
     return (begin, stop) if begin < stop else ()
 
 
-def output_residual_refetches(root, cores, lane, pes, qkv_cuts, output_cuts):
+def output_residual_refetches(root, cores, lane, pes, qkv_cuts, output_cuts, tail_ranks=()):
     if not qkv_cuts:
         return {}
-    target = attention_lane_core(root, cores, lane, pes, output_cuts)
+    target = attention_lane_core(root, cores, lane, pes, output_cuts, tail_ranks)
+    prefix = (target - root) % cores % 2
     width = qkv_cuts[-1] // pes
     rows = width // pes
     ranges = {}
     for pe in range(pes):
-        begin = lane * width + pe * rows
-        end = min(begin + rows, qkv_cuts[1])
+        first = lane * width + pe * rows
+        begin = max(first, qkv_cuts[1]) if prefix else first
+        end = first + rows if prefix else min(first + rows, qkv_cuts[1])
         if begin < end:
             ranges[target, pe] = begin, end
     return ranges
 
 
-def output_core(root, cores, group, lane, pes):
-    return (root + 2 * (group * pes + lane)) % cores
+def output_rank(group, lane, pes, tail_ranks=()):
+    return tail_ranks[lane] if tail_ranks and group == pes - 1 else 2 * (group * pes + lane)
 
 
-def attention_lane_core(root, cores, lane, pes, column_cuts):
-    return output_core(root, cores, len(column_cuts) - 2, lane, pes) if column_cuts else (root + lane * 8) % cores
+def output_core(root, cores, group, lane, pes, tail_ranks=()):
+    return (root + output_rank(group, lane, pes, tail_ranks)) % cores
 
 
-def context_readers(cuts, head, root, cores, pes):
+def attention_lane_core(root, cores, lane, pes, column_cuts, tail_ranks=()):
+    if not column_cuts:
+        return (root + lane * 8) % cores
+    return output_core(root, cores, len(column_cuts) - 2, lane, pes, tail_ranks)
+
+
+def context_readers(cuts, head, root, cores, pes, tail_ranks=()):
     width = CONTEXT_HEAD_COLUMNS
     return {
-        (output_core(root, cores, group, lane, pes), head - begin // width)
+        (output_core(root, cores, group, lane, pes, tail_ranks), head - begin // width)
         for group, (begin, end) in enumerate(zip(cuts, cuts[1:]))
         if begin < (head + 1) * width and end > head * width
         for lane in range(pes)

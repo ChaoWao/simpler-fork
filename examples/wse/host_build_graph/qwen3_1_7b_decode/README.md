@@ -7,7 +7,11 @@ Follow the [WSE memory DFX skill](../../../../.claude/skills/wse-memory-dfx/SKIL
 ## Placement and synchronization
 
 The embedding core divides the 32 QKV destinations among its four PEs.
-Each transfer writes one complete embedding. The 32 QKV cores form eight
+Each PE packs one BF16 lane and computes its RMS partial. Each transfer
+carries all four lane records and the shared RMS scale. The receiving PEs
+decode and normalize their own lanes. The packet staging and inbox use the
+fixed-record archive space within each Core's scratch.
+The 32 QKV cores form eight
 sets, one per KV head. In the first layer, the four cores in each set own the
 complete Q0, Q1, K and V projections, with 32 rows per PE. The last PE to
 finish its local projection prepares that head. The K owner applies RMS
@@ -21,7 +25,9 @@ Each head group stores one lossless packed Context record in its own SRAM.
 The 16 output-projection cores form four K-column groups with four 512-row
 shards each. A head that spans two K-column groups packs each group's
 columns into a separate record. A core reads only its own columns.
-Its PEs compute the FP32 K-block sums while the preceding column group runs.
+Each copying PE publishes its decoded Context columns. The four output PEs
+start each FP32 K block when its Context columns are ready, while other
+columns and the preceding column group's carry can still be in flight.
 Each PE applies those sums in the original 296-column rounding order and
 packs its 128 BF16 rows. Adjacent PE pairs share a send. The last PE in
 each pair joins the records and publishes their total length and split
@@ -30,21 +36,28 @@ If both records need their full BF16 width, the sender copies the raw rows.
 The packed receive slots and their decoded rows occupy separate ranges at
 the end of the output-input scratch, beyond the decoded Context. The last
 group adds the residual and retains the rows locally.
+After the embedding layer, the final output owner for each residual lane
+is the Core in its QKV pair that already holds most of that lane. The lane
+that straddles the QKV cut reads only the missing rows. Output projection
+and Down have separate scratch intervals when they share a Core.
 Single-layer diagnostics use row shards and the 53-byte Context records.
 
-In full decode, each attention and Down residual owner packs and publishes
-its 512 BF16 values independently. For each residual vector, the owner of
-lane 0 combines the four RMS partials in lane order and publishes one scale
-in shared synchronization SRAM. Consumers copy and decode their lane before
-checking that scale. Each retains the raw lane for its later residual add
-and applies the scale and gamma locally.
+In full decode, each Attention and Down residual owner packs and publishes
+its 512 BF16 values independently. The Attention lane that publishes the
+last RMS partial combines the four partials in lane order, then publishes
+the scale before packing its residual. The Down residual scale is reduced
+by the lane 0 owner. Consumers copy and decode their lane before checking
+the scale in shared synchronization SRAM. Each consumer retains its raw
+rows for the later residual add and applies the scale and gamma locally.
 
 Gate/up uses all 36 cores. Each nine-core collector band has four pairs
 and one core with a full-width shard. Both cores in a pair hold the same
 contiguous output rows. Their weights split at input column 888, a BF16
 rounding boundary. Each core reads only the attention residual columns
 it needs. The owner of the lane that crosses the cut publishes two
-packed records.
+packed records. If a pair includes a final Down lane owner, that owner
+takes the column range containing most of its residual lane. Its PEs
+reuse those rows when they add the Down residual.
 
 Each PE computes its available K blocks into its slice of the temporary
 logits buffer. The first core applies the shared BF16 rounding order to
@@ -99,8 +112,12 @@ the rows outside its QKV column range.
 Each Attention leader waits for the
 Q0 and Q1 operands before scoring. Each PE checks for K and V readiness
 before reading the page that contains the new token. Historical KV pages
-can be read while the append is in flight. Each first-layer attention task
-depends on its QKV Group in the calendar. The vocabulary and token
+can be read while the append is in flight. In full decode, two PEs each
+compute one query head's exponentials and denominator in token order
+while the other two prefetch the first two available V pages. The four
+PEs then accumulate V over their original token ranges and in their
+original BF16 rounding order. Each first-layer attention task depends
+on its QKV Group in the calendar. The vocabulary and token
 selection stages also run inside the decoder task. Each vocabulary PE reads its
 final residual lane as soon as that lane is ready. The last PE on each
 core publishes the core's best candidate. The selecting PE on the layer

@@ -41,9 +41,12 @@ constexpr unsigned RESIDUAL_LANE_ROWS = HIDDEN / PES;
 constexpr unsigned PROJECTION_CORES_PER_LANE = HIDDEN / PES / OUTPUT_ROWS_PER_CORE;
 constexpr unsigned FFN_COLLECTOR_WIDTH = CORES / PES;
 constexpr unsigned FFN_PACKETS_PER_COLLECTOR = (FFN_COLLECTOR_WIDTH + 1) / 2;
+constexpr unsigned EMBEDDING_LANE_READY = 0;
+constexpr unsigned ATTENTION_EXPONENTS_READY = 2;
 constexpr unsigned QKV_INPUT_READY = 3;
 constexpr unsigned FFN_NORM_READY = 4;
 constexpr unsigned QKV_PROJECTION_READY = 6;
+constexpr unsigned OUTPUT_CONTEXT_READY = 10;
 constexpr unsigned FFN_SHARD_READY = 11;
 constexpr unsigned FFN_INPUT_READY = 12;
 constexpr unsigned ATTENTION_OUTPUT_READY = 13;
@@ -75,7 +78,11 @@ constexpr unsigned CANDIDATE_BYTES = (16 + CANDIDATE_ID_BITS + 7) / 8;
 constexpr unsigned VOCAB_SIZE = 151936;
 static_assert(VOCAB_SIZE < (1u << CANDIDATE_ID_BITS) - 1);
 
-inline bool owns_output_rows(unsigned rank) { return rank < QKV_CORES && rank % OUTPUT_RANK_STRIDE == 0; }
+inline unsigned output_rank(unsigned column_group, unsigned lane, bool partitioned_qkv) {
+    const unsigned prefix_lanes = (QKV_COLUMN_SPLIT + RESIDUAL_LANE_ROWS / 2) / RESIDUAL_LANE_ROWS;
+    const bool use_prefix = partitioned_qkv && column_group == PES - 1 && lane < prefix_lanes;
+    return (column_group * PES + lane) * OUTPUT_RANK_STRIDE + use_prefix;
+}
 inline bool owns_down_rows(unsigned rank) { return rank < QKV_CORES && rank % OUTPUT_RANK_STRIDE == 1; }
 
 enum Phase : uint32_t { EMBED, QKV, ATTENTION, O_FFN_DOWN, VOCAB, LOCAL_BEST, GREEDY, PHASE_COUNT };
@@ -89,6 +96,7 @@ constexpr unsigned QKV_CHUNK_COMPUTE = OUTPUT_COLUMN_COMPUTE + 1;
 constexpr unsigned QKV_ROTARY_PREPARE = QKV_CHUNK_COMPUTE + (1u << QKV_CHUNKS) - 1;
 constexpr unsigned GATE_SLICE_COMPUTE = QKV_ROTARY_PREPARE + 1;
 constexpr unsigned GATE_CARRY_FOLD = GATE_SLICE_COMPUTE + 1;
+constexpr unsigned OUTPUT_CHUNK_COMPUTE = GATE_CARRY_FOLD + 1;
 
 // All offsets are bytes relative to the owning Core's local window.
 struct LayerWeights {
@@ -141,6 +149,7 @@ struct alignas(64) Scratch {
     uint8_t gate_records[GATE_PAIR_ROWS / OUTPUT_ROWS_PER_PE][2 + 2 * OUTPUT_ROWS_PER_PE];
     uint8_t gate_wire[2 * GATE_PAIR_ROWS * sizeof(BF16)];
     uint16_t gate_lengths[PES];
+    BF16 output_column_input[HIDDEN];
 };
 static_assert(std::is_standard_layout_v<Scratch>);
 static_assert(SCRATCH_OFFSET + sizeof(Scratch) < (100ULL << 20) - (256ULL << 10));

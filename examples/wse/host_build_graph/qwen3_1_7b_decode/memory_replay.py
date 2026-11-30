@@ -73,6 +73,12 @@ def replay_data(run, trace, core_count):
             semantic = [args["layer"], args["stage"]]
             if "encoding" in args and "fragment_bytes" in args:
                 semantic.append([args["encoding"], args["fragment_bytes"]])
+            if args["category"] == "Embedding broadcast" and "raw_bytes" in args:
+                semantic.append([args["encoding"], args["raw_bytes"]])
+            if "kv_operand" in args:
+                semantic.append(
+                    [args["kv_operand"], args.get("prefetched", False), args.get("started_before_softmax_ready", False)]
+                )
             if "logical_shards" in args:
                 semantic.append([args["logical_shards"], args["activation_rows"]])
             append(

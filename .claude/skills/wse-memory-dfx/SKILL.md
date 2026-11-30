@@ -22,10 +22,11 @@ python -m "$module.memory_replay" --run "$run" --output "$view" &&
 ```
 
 - Open `memory-replay.html` locally. Choose **Host initial state** and press **Play** to follow weights into Local SRAM and the KV prefix into Global. Use **Jump to** to inspect a measured **Gate/up BF16 carry**, **FFN activation shard**, **FFN input gather** or **Down BF16 carry** when present in the capture.
+- Attention's `KV read` records identify the K or V operand. V prefetch records indicate whether the transfer began before both query heads finished softmax.
 - Select **Every record** and use **Previous** or **Next** to inspect individual transfers. The dashed border marks the source. The solid border marks the destination. The detail panel shows the issuing Core / PE, operation, half-open byte ranges relative to the source and destination windows when available, and measured payload length. Host uploads show `worker.copy_to()`. A coalesced FFN activation upload shows the logical shard count and activation row range even though it occupies one copy record.
 - Open the companion `*-communication.json` in Perfetto. It aligns copy intervals with the issuing PE's kernel intervals from the same run. Replay steps follow copy completion order. Use the recorded clock range or Perfetto to inspect overlapping accesses.
 - Give the user both absolute paths. The HTML embeds its replay data and can be opened offline. Keep the companion JSON beside it so the link to the swimlane works.
-- Use recorded payload bytes for Qwen traffic totals. The example instruments explicit copies, and the report displays calendar synchronization separately. Individual scalar and Tile accesses require the instruction-level workflow.
+- Count a Qwen copy as cross-Core when its source and destination are Local SRAM windows on different Cores. Sum recorded payload bytes. Host uploads and Global KV reads and writes have separate categories. The Qwen example records explicit copies and shows calendar synchronization separately. Use the instruction-level workflow for individual scalar and Tile accesses.
 
 ## Capture Qwen decode
 
@@ -51,6 +52,7 @@ reference=build/qwen-reference
 case_name=primary
 mkdir -p outputs/qwen-memory
 run=$(mktemp -d outputs/qwen-memory/run.XXXXXX)
+view="$run-view"
 
 if [ ! -s "$reference/$case_name.safetensors" ] || [ ! -s "$reference/prefix.safetensors" ]; then
   python -m "$module.reference" generate --checkpoint "$model" \
@@ -59,10 +61,12 @@ fi
 python -m "$module.run" --model "$model" --reference "$reference" \
   --case "$case_name" --level 2 --out "$run" &&
   python -m "$module.reference" compare --reference "$reference/$case_name.safetensors" \
-    --actual "$run/actual.safetensors" --output "$run/accuracy.json"
+    --actual "$run/actual.safetensors" --output "$run/accuracy.json" &&
+  python -m "$module.memory_replay" --run "$run" --output "$view" &&
+  realpath "$view/memory-replay.html" "$view/$(basename "$run")-communication.json" "$run/accuracy.json"
 ```
 
-Use the full 28-layer submission so the animation follows deployment through token selection. Level 2 includes calendar synchronization in the PE swimlane captured alongside the copies. Once `accuracy.json` reports `passed: true`, use [the render commands](#render-an-existing-qwen-capture) with the same `run` path. Set `case_name=alternate` to use the second token input.
+Use the full 28-layer submission so the animation follows deployment through token selection. Level 2 includes calendar synchronization in the PE swimlane captured alongside the copies. Check that `accuracy.json` reports `passed: true`, open the HTML in a browser and load the companion JSON in Perfetto. Set `case_name=alternate` to use the second token input.
 
 To compare traffic across captures of the same input, run `python -m "$module.communication_report" --before "$baseline" --after "$run" --output "$view"` with `baseline` set to the older capture directory.
 
