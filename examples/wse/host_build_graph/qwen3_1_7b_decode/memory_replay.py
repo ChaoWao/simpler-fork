@@ -124,6 +124,8 @@ def main():
     swimlane = args.output / f"{args.run.name}-communication.json"
     report = Communication(args.run).result(swimlane)
     data = replay_data(args.run, read_json(swimlane), report["timing"]["cores"])
+    data["head_owned_qkv"] = report["manifest"].get("head_owned_qkv", False)
+    data["packed_residual"] = report["manifest"].get("packed_residual", False)
     template = Path(__file__).with_suffix(".html").read_text()
     payload = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
     output = args.output / "memory-replay.html"

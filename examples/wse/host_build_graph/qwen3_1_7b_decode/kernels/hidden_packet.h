@@ -11,6 +11,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 
 namespace qwen::hidden_packet {
 constexpr unsigned ROWS = 32;
@@ -153,5 +154,104 @@ inline bool encode_ffn_archive(const uint16_t *src, uint8_t *out) {
 inline bool decode_ffn_archive(const uint8_t *src, uint16_t *out) {
     if (src[0] < FFN_ESCAPE_FORMAT) return decode_archive<5>(src, out);
     return decode_escape_archive<true>(src, out);
+}
+
+constexpr unsigned FFN_MAX_RECORD_BYTES = 1 + ROWS * sizeof(uint16_t);
+constexpr unsigned STREAM_RAW = 255;
+
+template <unsigned Bits, unsigned Count>
+inline unsigned encode_codes(const uint16_t *src, uint8_t *out, unsigned base) {
+    constexpr unsigned escape = (1u << Bits) - 1;
+    auto *codes = out + (Count + 2);
+    auto *outliers = codes + Count * Bits / 8;
+    unsigned buffer = 0, buffered = 0;
+    out[0] = Bits;
+    out[1] = base;
+    for (unsigned i = 0; i < Count; ++i) {
+        const unsigned exp = exponent(src[i]);
+        unsigned delta = exp - base;
+        if (delta >= escape) {
+            *outliers++ = exp;
+            delta = escape;
+        }
+        out[2 + i] = (src[i] & 0x7f) | ((src[i] >> 8) & 0x80);
+        buffer |= delta << buffered;
+        buffered += Bits;
+        if (buffered >= 8) {
+            *codes++ = buffer;
+            buffer >>= 8;
+            buffered -= 8;
+        }
+    }
+    return outliers - out;
+}
+
+template <unsigned Count = ROWS>
+inline unsigned encode_stream(const uint16_t *src, uint8_t *out) {
+    unsigned total = 0, nonzero = 0;
+    for (unsigned i = 0; i < Count; ++i) {
+        const unsigned exp = exponent(src[i]);
+        total += exp;
+        nonzero += exp != 0;
+    }
+    const unsigned center = nonzero ? (total + nonzero / 2) / nonzero : 0;
+    const unsigned base3 = std::min(249u, center - std::min(center, 3u));
+    const unsigned base4 = std::min(241u, center - std::min(center, 7u));
+    unsigned bytes3 = (Count + 2) + Count * 3 / 8;
+    unsigned bytes4 = (Count + 2) + Count / 2;
+    for (unsigned i = 0; i < Count; ++i) {
+        const unsigned exp = exponent(src[i]);
+        bytes3 += exp - base3 >= 7;
+        bytes4 += exp - base4 >= 15;
+    }
+    if (std::min(bytes3, bytes4) >= (1 + Count * sizeof(uint16_t))) {
+        out[0] = STREAM_RAW;
+        std::memcpy(out + 1, src, Count * sizeof(uint16_t));
+        return 1 + Count * sizeof(uint16_t);
+    }
+    return bytes3 <= bytes4 ? encode_codes<3, Count>(src, out, base3) : encode_codes<4, Count>(src, out, base4);
+}
+
+template <unsigned Bits, unsigned Count>
+inline unsigned decode_codes(const uint8_t *src, unsigned available, uint16_t *out) {
+    constexpr unsigned fixed_bytes = (Count + 2) + Count * Bits / 8;
+    constexpr unsigned escape = (1u << Bits) - 1;
+    if (available < fixed_bytes) return 0;
+    const auto *codes = src + (Count + 2);
+    const auto *outliers = src + fixed_bytes;
+    const auto *end = src + available;
+    static_assert(Count % 8 == 0 && (Bits == 3 || Bits == 4));
+    constexpr uint32_t escape_positions = Bits == 3 ? 0x249249 : 0x11111111;
+    for (unsigned block = 0; block < Count; block += 8, codes += Bits) {
+        uint32_t packed = 0;
+        for (unsigned byte = 0; byte < Bits; ++byte)
+            packed |= uint32_t(codes[byte]) << (byte * 8);
+        for (unsigned i = 0; i < 8; ++i) {
+            const unsigned exp = src[1] + ((packed >> (i * Bits)) & escape);
+            const unsigned sig = src[2 + block + i];
+            out[block + i] = ((sig & 0x80) << 8) | ((exp & 255) << 7) | (sig & 0x7f);
+        }
+        uint32_t marks = packed;
+        for (unsigned bit = 1; bit < Bits; ++bit)
+            marks &= packed >> bit;
+        marks &= escape_positions;
+        while (marks) {
+            if (outliers == end) return 0;
+            const unsigned index = block + static_cast<unsigned>(__builtin_ctz(marks)) / Bits;
+            out[index] = (out[index] & 0x807f) | (uint16_t(*outliers++) << 7);
+            marks &= marks - 1;
+        }
+    }
+    return outliers - src;
+}
+
+template <unsigned Count = ROWS>
+inline unsigned decode_stream(const uint8_t *src, unsigned available, uint16_t *out) {
+    if (!available) return 0;
+    if (src[0] == 3) return decode_codes<3, Count>(src, available, out);
+    if (src[0] == 4) return decode_codes<4, Count>(src, available, out);
+    if (src[0] != STREAM_RAW || available < (1 + Count * sizeof(uint16_t))) return 0;
+    std::memcpy(out, src + 1, Count * sizeof(uint16_t));
+    return 1 + Count * sizeof(uint16_t);
 }
 }  // namespace qwen::hidden_packet

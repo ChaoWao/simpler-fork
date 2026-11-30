@@ -113,7 +113,7 @@ def hidden_archive_core(layer, lane):
     return (root_core(layer) + lane * (QKV_CORES // 4) + HIDDEN_ARCHIVE_RANK) % CORES
 
 
-def core_layout(core, checkpoint, sources, bases):
+def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False):
     meta = Metadata()
     meta.local_base[:] = bases
     cursor = METADATA_BYTES
@@ -145,18 +145,28 @@ def core_layout(core, checkpoint, sources, bases):
         role = (core - root_core(layer)) % CORES
         if role < QKV_CORES:
             head, lane = divmod(role, 4)
-            for n in range(2):
-                start = HEAD * (2 * head + n) + 32 * lane
-                put(weights, f"q{n}", prefix + "self_attn.q_proj.weight", 0, start, start + 32)
+            attention = prefix + "self_attn."
+            if head_owned_qkv:
+                field = ("q0", "q1", "k", "v")[lane]
+                projection = ("q", "q", "k", "v")[lane]
+                row = HEAD * (2 * head + lane if lane < 2 else head)
+                put(weights, field, attention + f"{projection}_proj.weight", 0, row, row + HEAD)
+                if lane < 3:
+                    norm = "q_norm" if lane < 2 else "k_norm"
+                    put(weights, norm, attention + norm + ".weight")
+            else:
+                for n in range(2):
+                    start = HEAD * (2 * head + n) + 32 * lane
+                    put(weights, f"q{n}", attention + "q_proj.weight", 0, start, start + 32)
+                start = HEAD * head + 32 * lane
+                for name in ("k", "v"):
+                    put(weights, name, attention + f"{name}_proj.weight", 0, start, start + 32)
+                if lane == 0:
+                    for name in ("q_norm", "k_norm"):
+                        put(weights, name, attention + f"{name}.weight")
             if role % OUTPUT_RANK_STRIDE == 0:
                 start = role // OUTPUT_RANK_STRIDE * OUTPUT_ROWS_PER_CORE
-                put(weights, "output", prefix + "self_attn.o_proj.weight", 0, start, start + OUTPUT_ROWS_PER_CORE)
-            start = HEAD * head + 32 * lane
-            for name in ("k", "v"):
-                put(weights, name, prefix + f"self_attn.{name}_proj.weight", 0, start, start + 32)
-            if lane == 0:
-                for name in ("q_norm", "k_norm"):
-                    put(weights, name, prefix + f"self_attn.{name}.weight")
+                put(weights, "output", attention + "o_proj.weight", 0, start, start + OUTPUT_ROWS_PER_CORE)
         widths = [192 if (c - 12 * layer) % CORES < 12 else 160 for c in range(CORES)]
         weights.ffn_width = widths[core]
         start = sum(widths[:core])
@@ -175,7 +185,7 @@ def core_layout(core, checkpoint, sources, bases):
     return meta, shards, cursor
 
 
-def upload_weights(worker, windows, model, initial_layer=0):
+def upload_weights(worker, windows, model, initial_layer=0, *, head_owned_qkv=False):
     if ct.sizeof(Metadata) > METADATA_BYTES:
         raise ValueError("Qwen weight index exceeds its SRAM reservation")
     checkpoint = json.loads((model / "model.safetensors.index.json").read_text())["weight_map"]
@@ -186,7 +196,7 @@ def upload_weights(worker, windows, model, initial_layer=0):
             name: stack.enter_context(safe_open(str(model / name), framework="pt")) for name in set(checkpoint.values())
         }
         for core, window in enumerate(windows):
-            local, shards, end = core_layout(core, checkpoint, sources, bases)
+            local, shards, end = core_layout(core, checkpoint, sources, bases, head_owned_qkv=head_owned_qkv)
             if SCRATCH_OFFSET + SCRATCH_BYTES > window.nbytes:
                 raise ValueError(f"scratch exceeds Core {core} application capacity")
             # Each core receives one packed image containing its row-major weight shards.

@@ -91,12 +91,21 @@ def scratch_data(worker, address, name, dtype, count):
     return copy_at(worker, address + SCRATCH_OFFSET + getattr(Scratch, name).offset, dtype, count)
 
 
-def read_hidden_archive(worker, windows, layer):
+def read_hidden_archive(worker, windows, layer, *, packed=False):
     blocks = HIDDEN // 32
     packet_size = ARCHIVE_BYTES_PER_BLOCK * blocks
     offset = SCRATCH_OFFSET + Scratch.hidden_archive.offset + layer * packet_size
     lane_bytes = packet_size // 4
     owners = [windows[hidden_archive_core(layer, lane)] for lane in range(4)]
+    if packed:
+        offset = SCRATCH_OFFSET + Scratch.hidden_fallback.offset + layer * HIDDEN * 2
+        width = HIDDEN // 4
+        return torch.cat(
+            [
+                copy_at(worker, owner + offset + lane * width * 2, torch.bfloat16, width)
+                for lane, owner in enumerate(owners)
+            ]
+        )
     compact = b"".join(
         bytes(copy_at(worker, root + offset + lane * lane_bytes, torch.uint8, lane_bytes).tolist())
         for lane, root in enumerate(owners)
@@ -270,7 +279,7 @@ def run(options):
         global_mem = worker.get_base_addr(memory="global")
         if global_mem.nbytes < KV_BYTES:
             raise ValueError(f"Global KV cache requires {KV_BYTES} bytes")
-        meta, layout = upload_weights(worker, windows, options.model, layers[0])
+        meta, layout = upload_weights(worker, windows, options.model, layers[0], head_owned_qkv=len(layers) > 1)
         geometry = {
             "cores": layout,
             "scratch_offset": SCRATCH_OFFSET,
@@ -311,7 +320,7 @@ def run(options):
             if len(layers) == 1 and stop <= PHASES.index("O_FFN_DOWN"):
                 hidden = scratch_data(worker, root, "hidden", torch.bfloat16, HIDDEN)
             else:
-                hidden = read_hidden_archive(worker, windows, layer)
+                hidden = read_hidden_archive(worker, windows, layer, packed=len(layers) > 1)
             hidden_rows.append(hidden.float())
             append = torch.stack(
                 [
@@ -361,6 +370,9 @@ def run(options):
                 "attention_residual": "lane_archive_pull",
                 "ffn_output": "row_sharded",
                 "ffn_input": "compact_archive_pull",
+                "ffn_stream": options.layer is None,
+                "packed_residual": len(layers) > 1,
+                "head_owned_qkv": len(layers) > 1,
                 "down_within_ffn": True,
                 "hidden_archive_cores": [
                     [hidden_archive_core(layer, lane) for lane in range(4)] for layer in range(LAYERS)

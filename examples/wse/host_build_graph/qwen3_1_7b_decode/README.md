@@ -8,7 +8,12 @@ Follow the [WSE memory DFX skill](../../../../.claude/skills/wse-memory-dfx/SKIL
 
 The embedding core divides the 32 QKV destinations among its four PEs.
 Each transfer writes one complete embedding. The 32 QKV cores form eight
-sets, one per KV head, and each attention leader waits for its own QKV set.
+sets, one per KV head. In full decode, the four cores in each set own the
+complete Q0, Q1, K and V projections, with 32 rows per PE. The last PE to
+finish its local projection prepares that head. The K owner applies RMS
+normalization and rotary position encoding before appending to Global, and
+the V owner appends its projection directly. The Q0 owner also runs
+attention and fetches one prepared Q1 from its neighbor.
 
 One decoder task spans all 28 layers. After the initial Attention stage,
 each PE advances inside that task using the readiness words for its inputs.
@@ -23,38 +28,48 @@ The projection adds the residual and sends packed 128-row packets to
 four statically assigned SRAM ranges, one for each FFN PE's input lane.
 Each producer core publishes its packet after copying it. A PE acquires
 its lane as soon as all four contributing cores have published, reads it
-and computes its RMS partial.
-The four PEs on each core combine those partials before starting gate/up.
+and decodes the lane and its RMS partial.
+In full decode, each attention and hidden residual owner computes the RMS
+partial for its 512 rows once. It packs that float and the BF16 values into
+a contiguous range in the opposite half of its fallback buffer, then publishes
+the byte length in the lane's synchronization word. Consumers read a single
+packet even when its exponent range requires raw BF16. The four PEs combine
+the partials in lane order before normalizing the input.
 
-Gate/up uses 36 cores and rotates surplus tiles across PEs. Each core
-sends its completed BF16 activation shard into a statically assigned
-interval on one of four collector cores. The collectors own down-projection
-rows, so they gather one of their four input ranges locally. Each Down PE
-gathers and decodes its own input range when that collector's nine shards
-have arrived. The four PEs share the decoded input and start the down
-projection after all four ranges are ready. The sixteen down-projection
-cores compute complete output rows in the original FP32 accumulation order.
+Gate/up uses 36 cores and rotates surplus tiles across PEs. Each source core
+writes its encoded activation shard into a fixed slot on its collector.
+The collector PE waits for all nine sources, concatenates the payloads into
+a separate contiguous range on that core and publishes its byte length in the
+same synchronization word. Each Down PE waits for its own collector's packed
+length, fetches the range once into its local panel scratch and decodes it.
+The collectors also own down-projection rows, so they read one range locally.
+The sixteen down-projection cores reuse the decoded inputs across their four
+PEs and compute complete output rows in the original FP32 accumulation order.
 
-Both projections pack each core's four 32-row blocks in one contiguous
-SRAM interval. The last PE to publish a block writes all 128 packed rows
-with one copy. Down writes each 512-row residual lane to an owner that
-produces rows in that lane and participates in the next QKV stage.
+Both projections assemble each core's four 32-row blocks in one contiguous
+SRAM interval. The last PE to publish a block sends the 128 rows to the
+lane owner in one copy. Full decode sends raw BF16 shards and encodes the
+combined lane once at its owner. The Down residual owner produces rows
+in the same lane. Single-layer diagnostics use fixed-size compressed shards.
 
 After layer 0, QKV and Attention also run inside the decoder task. Each
 QKV PE begins preparing its input as soon as the four Down packets
 for its residual lane are ready. Each Attention leader waits for the
-16 QKV PEs that produce its own KV head. The vocabulary and token selection
-stages also run inside the decoder task. Each vocabulary PE reads its
+Q0 and Q1 operands before scoring. Each PE checks for K and V readiness
+before reading the page that contains the new token. Historical KV pages
+can be read while the append is in flight. Each first-layer attention task
+depends on its QKV Group in the calendar. The vocabulary and token
+selection stages also run inside the decoder task. Each vocabulary PE reads its
 final residual lane as soon as that lane is ready. The last PE on each
 core publishes the core's best candidate. The selecting PE on the layer
 root reads those candidates and resolves equal scores by token ID.
 A candidate uses five bytes for its BF16 score and 18-bit token ID.
-Residual blocks store
-32 BF16 values in 49 bytes. Gate/up activation blocks use 53 bytes. The
-first format stores five-bit exponent deltas. The second fits a narrower
-four-bit window and stores up to four absolute exponents for values
-outside it. Raw BF16 blocks cover inputs outside both formats. The fixed
-size lets each consumer PE read one contiguous packed range.
+Residual blocks store 32 BF16 values in 49 bytes. Full decode uses variable-length
+Gate/up records that store the original signs and fractions, three- or four-bit
+exponent deltas and literal exponents for outliers. Blocks that do not compress
+are carried inline as raw BF16. The source slots and the packed range both live
+inside the existing FFN archive allocation. Single-layer diagnostics use the
+fixed 53-byte FFN archive and raw fallback.
 
 The chip's shared synchronization SRAM contains separate application and
 calendar regions. The per-layer application words track packet publication,

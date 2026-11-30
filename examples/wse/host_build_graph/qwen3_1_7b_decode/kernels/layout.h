@@ -42,6 +42,7 @@ constexpr unsigned HIDDEN_ARCHIVE_RANK = 5;
 constexpr unsigned RESIDUAL_LANE_ROWS = HIDDEN / PES;
 constexpr unsigned PROJECTION_CORES_PER_LANE = HIDDEN / PES / OUTPUT_ROWS_PER_CORE;
 constexpr unsigned FFN_COLLECTOR_WIDTH = CORES / PES;
+constexpr unsigned QKV_PROJECTION_READY = 6;
 constexpr unsigned FFN_SHARD_READY = 11;
 constexpr unsigned FFN_INPUT_READY = 12;
 constexpr unsigned ATTENTION_OUTPUT_READY = 13;

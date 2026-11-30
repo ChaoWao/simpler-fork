@@ -130,9 +130,13 @@ struct Run {
         publish_ready(index);
         wait_ready(index);
     }
-    void parallel_norm(Scratch &s, const BF16 *input, uint64_t weight_offset, unsigned index) const {
-        const unsigned first = pe * (HIDDEN / PES), count = HIDDEN / PES;
-        s.rms_partial[pe] = dot(input + first, input + first, count);
+    float local_rms_partial(const BF16 *input) const {
+        const auto *lane = input + pe * RESIDUAL_LANE_ROWS;
+        return dot(lane, lane, RESIDUAL_LANE_ROWS);
+    }
+    void parallel_norm(Scratch &s, const BF16 *input, uint64_t weight_offset, unsigned index, float partial) const {
+        const unsigned first = pe * RESIDUAL_LANE_ROWS, count = RESIDUAL_LANE_ROWS;
+        s.rms_partial[pe] = partial;
         rendezvous(index);
         float sum = 0;
         for (float local : s.rms_partial)
@@ -173,40 +177,68 @@ struct Run {
         clear_slot(((layer * SYNC_ROLES + index) * CORES + owner) * PES + producer_pe);
     }
     void clear_consumed(unsigned index, unsigned producer_pe) const { clear_consumed(core, index, producer_pe); }
+    void prepare_head(Scratch &s, unsigned projection, const BF16 *head) const {
+        auto *prepared = s.prepared[projection];
+        if (projection < 3) {
+            BF16 normalized[HEAD];
+            norm(head, weight(projection == 2 ? w.k_norm : w.q_norm), normalized, HEAD, 0, HEAD);
+            for (unsigned j = 0; j < HEAD / 2; ++j) {
+                const float angle = static_cast<float>(pos) / std::pow(1e6f, 2.0f * j / HEAD);
+                const float cosine = fp(bf(std::cos(angle))), sine = fp(bf(std::sin(angle)));
+                const float x = fp(normalized[j]), y = fp(normalized[j + HEAD / 2]);
+                prepared[j] = bf(fp(bf(x * cosine)) + fp(bf(-y * sine)));
+                prepared[j + HEAD / 2] = bf(fp(bf(y * cosine)) + fp(bf(x * sine)));
+            }
+        } else {
+            std::copy_n(head, HEAD, prepared);
+        }
+        if (projection >= 2) move(core, prepared, -1, kv_row(projection == 3, pos), HEAD * sizeof(BF16));
+    }
     void qkv(Scratch &s) const {
         const uint64_t offsets[] = {w.q0, w.q1, w.k, w.v};
-        float block[32];
-        project(weight(offsets[pe]), s.normalized, HIDDEN, 0, block);
-        for (unsigned j = 0; j < 32; ++j)
-            s.qkv_fragment[pe][j] = bf(block[j]);
+        const unsigned first = pe * OUTPUT_ROWS_PER_PE;
+        const auto *rows = weight(offsets[resident() ? quarter : pe]);
+        float block[OUTPUT_ROWS_PER_PE];
+        project(rows, s.normalized, HIDDEN, resident() ? first : 0, block);
+        auto *values = resident() ? s.gathered[quarter] + first : s.qkv_fragment[pe];
+        for (unsigned j = 0; j < OUTPUT_ROWS_PER_PE; ++j)
+            values[j] = bf(block[j]);
+
+        if (!resident()) return;
+        const unsigned ready = ready_slot(QKV_PROJECTION_READY);
+        if (publish_shard(ready, PES)) {
+            prepare_head(s, quarter, s.gathered[quarter]);
+            clear_slot(ready);
+            if (layer != meta.initial_layer) publish_shard(head_slot(layer, group, QKV_HEAD_READY) + quarter, 1);
+        }
+    }
+    void wait_head_input(unsigned projection) const {
+        if (resident() && layer != meta.initial_layer)
+            wait_shards(head_slot(layer, group, QKV_HEAD_READY) + projection, 1);
     }
     void prepare(Scratch &s) const {
-        unsigned from = group_core(group * 4 + pe);
+        if (resident()) {
+            if (pe == 1) {
+                wait_head_input(1);
+                const unsigned from = group_core(group * PES + 1);
+                move(from, scratch(from).prepared[1], core, s.prepared[1], sizeof(s.prepared[1]));
+            }
+            return;
+        }
+        const unsigned from = group_core(group * PES + pe);
         move(from, scratch(from).qkv_fragment, core, s.gathered[pe], sizeof(s.gathered[pe]));
         rendezvous(6);
         BF16 head[HEAD];
         for (unsigned j = 0; j < PES; ++j)
-            std::copy_n(s.gathered[j] + pe * 32, 32, head + j * 32);
-        if (pe < 3) {
-            BF16 normalized[HEAD];
-            norm(head, weight(pe == 2 ? w.k_norm : w.q_norm), normalized, HEAD, 0, HEAD);
-            for (unsigned j = 0; j < HEAD / 2; ++j) {
-                float angle = static_cast<float>(pos) / std::pow(1e6f, 2.0f * j / HEAD);
-                float cosine = fp(bf(std::cos(angle))), sine = fp(bf(std::sin(angle)));
-                float x = fp(normalized[j]), y = fp(normalized[j + HEAD / 2]);
-                s.prepared[pe][j] = bf(fp(bf(x * cosine)) + fp(bf(-y * sine)));
-                s.prepared[pe][j + HEAD / 2] = bf(fp(bf(y * cosine)) + fp(bf(x * sine)));
-            }
-        } else {
-            std::copy_n(head, HEAD, s.prepared[3]);
-        }
-        if (pe >= 2) move(core, s.prepared[pe], -1, kv_row(pe == 3, pos), HEAD * sizeof(BF16));
+            std::copy_n(s.gathered[j] + pe * OUTPUT_ROWS_PER_PE, OUTPUT_ROWS_PER_PE, head + j * OUTPUT_ROWS_PER_PE);
+        prepare_head(s, pe, head);
     }
     void scores(Scratch &s) const {
         unsigned start = (pos + 1) * pe / PES, end = (pos + 1) * (pe + 1) / PES;
         for (unsigned i = start, page = 0; i < end; i += 16, ++page) {
             const unsigned count = std::min(16u, end - i);
             auto &data = s.kv_page[pe][page % 2];
+            if (i + count > pos) wait_head_input(2);
             move(-1, kv_row(false, i), core, data, count * HEAD * sizeof(BF16));
             for (unsigned t = 0; t < count; ++t) {
                 for (unsigned h = 0; h < 2; ++h)
@@ -226,6 +258,7 @@ struct Run {
         for (unsigned i = start, page = 0; i < end; i += 16, ++page) {
             unsigned count = std::min(16u, end - i);
             auto &data = s.kv_page[pe][page % 2];
+            if (i + count > pos) wait_head_input(3);
             move(-1, kv_row(true, i), core, data, count * HEAD * sizeof(BF16));
             for (unsigned t = 0; t < count; ++t) {
                 for (unsigned h = 0; h < 2; ++h) {
@@ -259,6 +292,7 @@ struct Run {
     void attention(Scratch &s) const {
         prepare(s);
         rendezvous(7);
+        wait_head_input(0);
         scores(s);
         rendezvous(8);
         values(s);
@@ -287,7 +321,7 @@ struct Run {
         if (prior >= count) throw std::logic_error("Qwen archive completion overflow");
         return prior + 1 == count;
     }
-    void wait_shards(unsigned slot, unsigned count) const {
+    uint32_t wait_shards(unsigned slot, unsigned count) const {
         const auto start = qwen_trace::now_ns();
         const auto trace = qwen_trace::begin();
         unsigned spins = 0;
@@ -299,6 +333,7 @@ struct Run {
             }
         }
         qwen_trace::sync(trace, layer, phase, core, pe, SYNC_READY_OFFSET + slot * sizeof(uint32_t), false, value);
+        return value;
     }
     void output_project(Scratch &s) const {
         for (unsigned head = pe; head < KV_HEADS; head += PES) {
@@ -336,6 +371,8 @@ struct Run {
         auto &archive = scratch(target);
         if (write_archive_rows(s, target, shard, output_start, archive.attention_archive, archive.attention_fallback))
             publish_shard(attention_slot(lane), ATTENTION_LANE_SHARDS);
+        if (resident() && core == target && pe == lane)
+            pack_residual(archive.attention_fallback, lane, attention_slot(lane));
     }
     unsigned ffn_begin(unsigned c) const {
         const unsigned wide_begin = (layer * 12) % CORES;
@@ -348,6 +385,70 @@ struct Run {
             if (owns_down_rows((core + CORES - root) % CORES)) return core;
         throw std::logic_error("FFN group has no down projection owner");
     }
+    static constexpr unsigned FFN_HEADER_BYTES = sizeof(uint16_t);
+    static constexpr unsigned FFN_MAX_PAYLOAD = MAX_FFN / OUTPUT_ROWS_PER_PE * hidden_packet::FFN_MAX_RECORD_BYTES;
+    static constexpr unsigned FFN_SOURCE_SLOT_BYTES = FFN_HEADER_BYTES + FFN_MAX_PAYLOAD;
+    static constexpr unsigned FFN_SOURCE_BYTES = FFN_COLLECTOR_WIDTH * FFN_SOURCE_SLOT_BYTES;
+    static constexpr unsigned FFN_PACKED_BYTES = FFN_COLLECTOR_WIDTH * FFN_MAX_PAYLOAD;
+    static_assert(FFN_SOURCE_BYTES + FFN_PACKED_BYTES <= sizeof(Scratch::ffn_archive));
+    static_assert(FFN_SOURCE_SLOT_BYTES <= sizeof(Scratch::hidden_packet) / PES);
+    static_assert(FFN_PACKED_BYTES <= sizeof(Scratch::Panel));
+
+    void export_ffn_stream(Scratch &s, unsigned collector) const {
+        auto *packet = s.hidden_packet[pe];
+        uint16_t bytes = 0;
+        for (unsigned i = 0; i < w.ffn_width; i += OUTPUT_ROWS_PER_PE)
+            bytes += hidden_packet::encode_stream(s.ffn + i, packet + FFN_HEADER_BYTES + bytes);
+        std::memcpy(packet, &bytes, FFN_HEADER_BYTES);
+        auto *archive = reinterpret_cast<uint8_t *>(&scratch(collector).ffn_archive);
+        move(
+            core, packet, collector, archive + core % FFN_COLLECTOR_WIDTH * FFN_SOURCE_SLOT_BYTES,
+            bytes + FFN_HEADER_BYTES
+        );
+    }
+
+    void pack_ffn_stream(Scratch &s) const {
+        auto *archive = reinterpret_cast<uint8_t *>(&s.ffn_archive);
+        auto *packed = archive + FFN_SOURCE_BYTES;
+        unsigned size = 0;
+        for (unsigned i = 0; i < FFN_COLLECTOR_WIDTH; ++i) {
+            const auto *slot = archive + i * FFN_SOURCE_SLOT_BYTES;
+            uint16_t bytes;
+            std::memcpy(&bytes, slot, FFN_HEADER_BYTES);
+            if (!bytes || bytes > FFN_MAX_PAYLOAD) throw std::logic_error("Qwen FFN source payload size is invalid");
+            std::memcpy(packed + size, slot + FFN_HEADER_BYTES, bytes);
+            size += bytes;
+        }
+        // Source counts occupy [1, FFN_COLLECTOR_WIDTH]. The packed size lies above that range.
+        if (size <= FFN_COLLECTOR_WIDTH) throw std::logic_error("Qwen FFN archive is empty");
+        const unsigned slot = collector_slot(layer, pe);
+        const auto begin = qwen_trace::begin();
+        __atomic_store_n(sync_ready + slot, size, __ATOMIC_RELEASE);
+        qwen_trace::sync(begin, layer, phase, core, pe, SYNC_READY_OFFSET + slot * sizeof(uint32_t), true, size);
+    }
+
+    void read_ffn_stream(Scratch &s, unsigned collector) const {
+        if (core == collector) {
+            wait_shards(collector_slot(layer, pe), FFN_COLLECTOR_WIDTH);
+            pack_ffn_stream(s);
+        }
+        const unsigned bytes = wait_shards(collector_slot(layer, pe), FFN_COLLECTOR_WIDTH + 1);
+        if (bytes > FFN_PACKED_BYTES) throw std::logic_error("Qwen FFN archive size is invalid");
+        // The GEMV panel is idle until the FFN input lanes have arrived.
+        auto *packet = reinterpret_cast<uint8_t *>(&s.panel[pe]);
+        const auto *archive = reinterpret_cast<const uint8_t *>(&scratch(collector).ffn_archive);
+        move(collector, archive + FFN_SOURCE_BYTES, core, packet, bytes);
+        unsigned read = 0;
+        const unsigned first = ffn_begin(pe * FFN_COLLECTOR_WIDTH);
+        const unsigned stop = ffn_begin((pe + 1) * FFN_COLLECTOR_WIDTH);
+        for (unsigned i = first; i < stop; i += OUTPUT_ROWS_PER_PE) {
+            const unsigned n = hidden_packet::decode_stream(packet + read, bytes - read, s.ffn_input + i);
+            if (!n) throw std::logic_error("Qwen FFN archive record is invalid");
+            read += n;
+        }
+        if (read != bytes) throw std::logic_error("Qwen FFN archive size does not match its records");
+    }
+
     void export_ffn(Scratch &s) const {
         publish_ready(FFN_SHARD_READY);
         if (pe != (core + layer) % PES) return;
@@ -355,19 +456,23 @@ struct Run {
         wait_ready(FFN_SHARD_READY);
         const unsigned lane = core / FFN_COLLECTOR_WIDTH;
         const unsigned collector = ffn_collector(lane);
-        auto &target = scratch(collector);
-        const unsigned begin = ffn_begin(core);
-        auto *packet = s.hidden_packet[pe];
-        for (unsigned i = 0; i < w.ffn_width; i += OUTPUT_ROWS_PER_PE) {
-            if (!hidden_packet::encode_ffn_archive(
-                    s.ffn + i, packet + i / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK
-                ))
-                move(core, s.ffn + i, collector, target.ffn_input + begin + i, OUTPUT_ROWS_PER_PE * sizeof(BF16));
+        if (resident()) {
+            export_ffn_stream(s, collector);
+        } else {
+            auto &target = scratch(collector);
+            const unsigned begin = ffn_begin(core);
+            auto *packet = s.hidden_packet[pe];
+            for (unsigned i = 0; i < w.ffn_width; i += OUTPUT_ROWS_PER_PE) {
+                if (!hidden_packet::encode_ffn_archive(
+                        s.ffn + i, packet + i / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK
+                    ))
+                    move(core, s.ffn + i, collector, target.ffn_input + begin + i, OUTPUT_ROWS_PER_PE * sizeof(BF16));
+            }
+            move(
+                core, packet, collector, target.ffn_archive[begin / OUTPUT_ROWS_PER_PE],
+                w.ffn_width / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK
+            );
         }
-        move(
-            core, packet, collector, target.ffn_archive[begin / OUTPUT_ROWS_PER_PE],
-            w.ffn_width / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK
-        );
         publish_shard(collector_slot(layer, lane), FFN_COLLECTOR_WIDTH);
         for (unsigned producer = 0; producer < PES; ++producer) {
             clear_consumed(1, producer);
@@ -376,21 +481,25 @@ struct Run {
         }
     }
     void down_project(Scratch &s) const {
-        wait_shards(collector_slot(layer, pe), FFN_COLLECTOR_WIDTH);
         const unsigned collector = ffn_collector(pe);
-        const unsigned begin = ffn_begin(pe * FFN_COLLECTOR_WIDTH);
-        const unsigned end = ffn_begin((pe + 1) * FFN_COLLECTOR_WIDTH);
-        const auto &source = scratch(collector);
-        auto *packet = s.hidden_packet[pe];
-        move(
-            collector, source.ffn_archive[begin / OUTPUT_ROWS_PER_PE], core, packet,
-            (end - begin) / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK
-        );
-        for (unsigned i = begin; i < end; i += OUTPUT_ROWS_PER_PE) {
-            if (!hidden_packet::decode_ffn_archive(
-                    packet + (i - begin) / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK, s.ffn_input + i
-                ))
-                move(collector, source.ffn_input + i, core, s.ffn_input + i, OUTPUT_ROWS_PER_PE * sizeof(BF16));
+        if (resident()) {
+            read_ffn_stream(s, collector);
+        } else {
+            wait_shards(collector_slot(layer, pe), FFN_COLLECTOR_WIDTH);
+            const unsigned begin = ffn_begin(pe * FFN_COLLECTOR_WIDTH);
+            const unsigned end = ffn_begin((pe + 1) * FFN_COLLECTOR_WIDTH);
+            const auto &source = scratch(collector);
+            auto *packet = s.hidden_packet[pe];
+            move(
+                collector, source.ffn_archive[begin / OUTPUT_ROWS_PER_PE], core, packet,
+                (end - begin) / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK
+            );
+            for (unsigned i = begin; i < end; i += OUTPUT_ROWS_PER_PE) {
+                if (!hidden_packet::decode_ffn_archive(
+                        packet + (i - begin) / OUTPUT_ROWS_PER_PE * FFN_ARCHIVE_BYTES_PER_BLOCK, s.ffn_input + i
+                    ))
+                    move(collector, source.ffn_input + i, core, s.ffn_input + i, OUTPUT_ROWS_PER_PE * sizeof(BF16));
+            }
         }
         rendezvous(FFN_INPUT_READY);
         clear_consumed(group_core(rank - 1), 10, pe);
@@ -413,7 +522,11 @@ struct Run {
         const bool complete = write_archive_rows(
             s, target, shard, output_start, archive.hidden_archive[layer], archive.hidden_fallback[layer]
         );
-        if (resident() && complete) publish_shard(hidden_slot(layer, lane), PROJECTION_CORES_PER_LANE);
+        if (resident()) {
+            const unsigned slot = hidden_slot(layer, lane);
+            if (complete) publish_shard(slot, PROJECTION_CORES_PER_LANE);
+            if (core == target && pe == lane) pack_residual(archive.hidden_fallback[layer], lane, slot);
+        }
     }
     unsigned layer_root(unsigned layer_id) const { return (4 * layer_id + layer_id % 4) % CORES; }
     unsigned hidden_archive_core(unsigned layer_id, unsigned lane) const {
@@ -423,13 +536,19 @@ struct Run {
     bool write_archive_rows(
         Scratch &s, unsigned target, const BF16 *rows, unsigned offset, ArchiveBlock *archive, BF16 *raw
     ) const {
-        auto *packet = s.output_packet[pe];
-        if (!hidden_packet::encode_archive(rows, packet))
-            move(core, rows, target, raw + offset, OUTPUT_ROWS_PER_PE * sizeof(BF16));
+        if (!resident()) {
+            auto *packet = s.output_packet[pe];
+            if (!hidden_packet::encode_archive(rows, packet))
+                move(core, rows, target, raw + offset, OUTPUT_ROWS_PER_PE * sizeof(BF16));
+        }
         const unsigned slot = ready_slot(OUTPUT_PACKET_READY);
         if (!publish_shard(slot, PES)) return false;
-        const unsigned first_block = (offset / OUTPUT_ROWS_PER_CORE) * PES;
-        move(core, s.output_packet, target, archive[first_block], sizeof(s.output_packet));
+        const unsigned first = (offset / OUTPUT_ROWS_PER_CORE) * OUTPUT_ROWS_PER_CORE;
+        if (resident()) {
+            move(core, s.output_shard, target, raw + first, sizeof(s.output_shard));
+        } else {
+            move(core, s.output_packet, target, archive[first / OUTPUT_ROWS_PER_PE], sizeof(s.output_packet));
+        }
         clear_slot(slot);
         return true;
     }
@@ -444,15 +563,52 @@ struct Run {
                 move(source, raw + offset, core, out + offset, OUTPUT_ROWS_PER_PE * sizeof(BF16));
         }
     }
-    void receive_layer_hidden(Scratch &s, unsigned source_layer) const {
+    static constexpr unsigned RESIDUAL_PACKED_BYTES = sizeof(float) + 1 + RESIDUAL_LANE_ROWS * sizeof(BF16);
+    static_assert(RESIDUAL_PACKED_BYTES <= HIDDEN / 2 * sizeof(BF16));
+    static_assert(RESIDUAL_PACKED_BYTES <= sizeof(Scratch::hidden_packet) / PES);
+
+    static unsigned packed_residual_offset(unsigned lane) { return lane < PES / 2 ? HIDDEN / 2 : 0; }
+    void pack_residual(BF16 *raw, unsigned lane, unsigned slot) const {
+        wait_shards(slot, PROJECTION_CORES_PER_LANE);
+        const auto *values = raw + lane * RESIDUAL_LANE_ROWS;
+        // Each owner uses only its own raw lane and the packed range in the opposite half.
+        auto *packet = reinterpret_cast<uint8_t *>(raw + packed_residual_offset(lane));
+        const float partial = dot(values, values, RESIDUAL_LANE_ROWS);
+        std::memcpy(packet, &partial, sizeof(partial));
+        const auto bytes =
+            sizeof(partial) + hidden_packet::encode_stream<RESIDUAL_LANE_ROWS>(values, packet + sizeof(partial));
+        const auto begin = qwen_trace::begin();
+        __atomic_store_n(sync_ready + slot, bytes, __ATOMIC_RELEASE);
+        qwen_trace::sync(begin, layer, phase, core, pe, SYNC_READY_OFFSET + slot * sizeof(uint32_t), true, bytes);
+    }
+    float read_packed_residual(Scratch &s, unsigned source, const BF16 *raw, BF16 *out, unsigned slot) const {
+        const unsigned bytes = wait_shards(slot, PROJECTION_CORES_PER_LANE + 1);
+        if (bytes <= sizeof(float) || bytes > RESIDUAL_PACKED_BYTES)
+            throw std::logic_error("Qwen packed residual size is invalid");
+        auto *packet = s.hidden_packet[pe];
+        move(source, raw + packed_residual_offset(pe), core, packet, bytes);
+        float partial;
+        std::memcpy(&partial, packet, sizeof(partial));
+        if (hidden_packet::decode_stream<RESIDUAL_LANE_ROWS>(
+                packet + sizeof(partial), bytes - sizeof(partial), out + pe * RESIDUAL_LANE_ROWS
+            ) != bytes - sizeof(partial))
+            throw std::logic_error("Qwen packed residual record is invalid");
+        return partial;
+    }
+    float receive_layer_hidden(Scratch &s, unsigned source_layer) const {
         const unsigned source = hidden_archive_core(source_layer, pe);
         const auto &archive = scratch(source);
+        if (resident())
+            return read_packed_residual(
+                s, source, archive.hidden_fallback[source_layer], s.hidden, hidden_slot(source_layer, pe)
+            );
         read_archive_lane(
             s, source, archive.hidden_archive[source_layer], archive.hidden_fallback[source_layer], s.hidden
         );
+        return local_rms_partial(s.hidden);
     }
-    void project_qkv(Scratch &s) const {
-        parallel_norm(s, s.hidden, w.pre_norm, 0);
+    void project_qkv(Scratch &s, float partial) const {
+        parallel_norm(s, s.hidden, w.pre_norm, 0, partial);
         rendezvous(3);
         qkv(s);
     }
@@ -482,17 +638,13 @@ struct Run {
         const unsigned next_layer = layer + 1;
         const Run next = for_stage(next_layer, QKV);
         if (next.rank >= QKV_CORES) return;
-        const unsigned head_ready = next.head_slot(next_layer, next.group, QKV_HEAD_READY);
         const auto qkv_begin = qwen_trace::begin();
-        next.wait_shards(next.hidden_slot(layer, pe), PROJECTION_CORES_PER_LANE);
-        next.receive_layer_hidden(s, layer);
-        next.project_qkv(s);
-        next.publish_shard(head_ready, PES * PES);
+        const float partial = next.receive_layer_hidden(s, layer);
+        next.project_qkv(s, partial);
         qwen_trace::stage(qkv_begin, next_layer, QKV, core, pe);
         if (next.quarter == 0) {
             const auto attention_begin = qwen_trace::begin();
             const Run attention_run = for_stage(next_layer, ATTENTION);
-            attention_run.wait_shards(head_ready, PES * PES);
             attention_run.attention(s);
             attention_run.publish_shard(next.head_slot(next_layer, next.group, CONTEXT_HEAD_READY), PES);
             qwen_trace::stage(attention_begin, next_layer, ATTENTION, core, pe);
@@ -505,9 +657,10 @@ struct Run {
                 clear_slot(collector_slot(ended, pe));
                 clear_slot(hidden_slot(ended, pe));
             }
-            if (next.rank < QKV_CORES && next.quarter == 0 && pe == (next.layer + next.group) % PES) {
-                clear_slot(head_slot(next.layer, next.group, QKV_HEAD_READY));
-                clear_slot(head_slot(next.layer, next.group, CONTEXT_HEAD_READY));
+            if (next.rank < QKV_CORES && next.quarter == 0) {
+                clear_slot(head_slot(next.layer, next.group, QKV_HEAD_READY) + pe);
+                if (pe == (next.layer + next.group) % PES)
+                    clear_slot(head_slot(next.layer, next.group, CONTEXT_HEAD_READY));
             }
         }
     }
@@ -552,9 +705,8 @@ struct Run {
         s.candidate[pe] = best;
     }
     void project_vocab(Scratch &s) const {
-        if (resident()) wait_shards(hidden_slot(layer, pe), PROJECTION_CORES_PER_LANE);
-        receive_layer_hidden(s, layer);
-        parallel_norm(s, s.hidden, meta.final_norm, 2);
+        const float partial = receive_layer_hidden(s, layer);
+        parallel_norm(s, s.hidden, meta.final_norm, 2, partial);
         rendezvous(5);
         if (resident()) clear_decoder_words();
         if (rank == 0) clear_slot(collector_slot(layer, pe));
@@ -637,9 +789,10 @@ struct Run {
         case QKV:
             if (layer != meta.initial_layer) {
                 if (rank == 0) clear_slot(collector_slot(layer - 1, pe));
-                receive_layer_hidden(s, layer - 1);
+                project_qkv(s, receive_layer_hidden(s, layer - 1));
+            } else {
+                project_qkv(s, local_rms_partial(s.hidden));
             }
-            project_qkv(s);
             break;
         case ATTENTION:
             attention(s);
@@ -652,15 +805,22 @@ struct Run {
                     clear_consumed(group_core(rank + offset), 3, pe);
                 }
                 if (quarter == 0)
-                    for (unsigned role = 6; role < 10; ++role)
+                    for (unsigned role = resident() ? 7 : 6; role < 10; ++role)
                         clear_consumed(role, pe);
             }
             if (owns_down_rows(rank)) clear_consumed(FFN_INPUT_READY, pe);
-            wait_shards(attention_slot(pe), ATTENTION_LANE_SHARDS);
             const unsigned source = attention_owner(pe);
             const auto &archive = scratch(source);
-            read_archive_lane(s, source, archive.attention_archive, archive.attention_fallback, s.after_attention);
-            parallel_norm(s, s.after_attention, w.post_norm, 1);
+            float partial;
+            if (resident()) {
+                partial =
+                    read_packed_residual(s, source, archive.attention_fallback, s.after_attention, attention_slot(pe));
+            } else {
+                wait_shards(attention_slot(pe), ATTENTION_LANE_SHARDS);
+                read_archive_lane(s, source, archive.attention_archive, archive.attention_fallback, s.after_attention);
+                partial = local_rms_partial(s.after_attention);
+            }
+            parallel_norm(s, s.after_attention, w.post_norm, 1, partial);
             rendezvous(4);
             gate_up(s);
             export_ffn(s);

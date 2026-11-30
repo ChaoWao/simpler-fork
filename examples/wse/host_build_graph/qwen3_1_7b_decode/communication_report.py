@@ -17,6 +17,8 @@ from pathlib import Path
 from string import Template
 
 PRIVATE = 2**64 - 1
+FFN_SOURCE_HEADER_BYTES = 2
+FFN_SOURCE_SLOT_BYTES = FFN_SOURCE_HEADER_BYTES + 6 * 65
 
 
 def read_json(path):
@@ -125,6 +127,14 @@ class Communication:
         self.ffn_stage = "O_FFN_DOWN" if self.down_fused else "O_FFN"
         self.attention_publications = {}
         self.attention_acquires = {}
+        self.head_owned_qkv = self.manifest.get("head_owned_qkv", False)
+        self.prepared_heads = {}
+        self.qkv_head_acquires = {}
+        self.qkv_head_releases = {}
+        self.ffn_stream = self.manifest.get("ffn_stream", False)
+        self.packed_residual = self.manifest.get("packed_residual", False)
+        self.residual_packets = {}
+        self.ffn_stream_sizes = {}
         self.ffn_publications = {}
         self.ffn_acquires = {}
         self.hidden_releases = {}
@@ -142,7 +152,8 @@ class Communication:
         self.placement = layout["cores"]
         self.deployed_cores = len(layout["cores"])
         self.cap = {c["core_id"]: c["application_bytes"] for c in layout["cores"]}
-        self.cap[-1] = layout["global_kv"]["window_bytes"]
+        self.kv = layout["global_kv"]
+        self.cap[-1] = self.kv["window_bytes"]
         self.records = []
         self.origin = None
         self.windows = {}
@@ -393,7 +404,17 @@ class Communication:
                     target[int(names[2]), core] = weight["low"], weight["high"]
         return shards, rows
 
-    def ffn_payload(self, low, high, pe, gather):
+    def ffn_payload(self, layer, core, low, high, pe, gather):
+        if self.ffn_stream:
+            archive = self.scratch["ffn_archive"]["offset"]
+            if gather:
+                _, size = self.ffn_stream_sizes[layer, pe]
+                panel = self.scratch["panel"]
+                packed = archive + self.deployed_cores // self.pes * FFN_SOURCE_SLOT_BYTES
+                return packed, panel["offset"] + pe * (panel["bytes"] // self.pes), size
+            source_slot = archive + (core % (self.deployed_cores // self.pes)) * FFN_SOURCE_SLOT_BYTES
+            packet = self.scratch["hidden_packet"]
+            return packet["offset"] + pe * (packet["bytes"] // self.pes), source_slot, None
         if "ffn_archive" in self.scratch:
             archive = self.scratch["ffn_archive"]
             raw = self.scratch["ffn_input"]
@@ -412,6 +433,9 @@ class Communication:
         if self.coalesced_output:
             if pe != self.packet_uploads[layer, core][0]:
                 return None
+            if self.packed_residual:
+                shard = self.scratch["output_shard"]
+                return shard["offset"], archive_start + low * 2, shard["bytes"]
             return (
                 self.scratch["output_packet"]["offset"],
                 archive_start + low * 2 // lane_bytes * bytes_per_shard,
@@ -423,6 +447,18 @@ class Communication:
             archive_start + (low * 2 // lane_bytes + pe) * bytes_per_shard,
             bytes_per_shard,
         )
+
+    def residual_packet_payload(self, kind, source_layer, lane):
+        raw = self.scratch[kind + "_fallback"]
+        packets = self.scratch["hidden_packet"]
+        layer_bytes = raw["bytes"] if kind == "attention" else raw["bytes"] // len(self.manifest["layers"])
+        source = raw["offset"]
+        if kind == "hidden":
+            source += source_layer * layer_bytes
+        if lane < self.pes // 2:
+            source += layer_bytes // 2
+        target = packets["offset"] + lane * (packets["bytes"] // self.pes)
+        return source, target, self.residual_packets[kind, source_layer, lane]
 
     def ffn_paths(self):
         shards, rows = self.ffn_weight_shards()
@@ -459,19 +495,20 @@ class Communication:
                 layer_bytes = archive["bytes"] // layer_count
                 bytes_per_lane = layer_bytes // self.pes
                 bytes_per_shard = layer_bytes // (hidden["bytes"] // lane_bytes)
-                archive_start = archive["offset"] + layer * layer_bytes
+                bank = self.scratch["hidden_fallback"] if self.packed_residual else archive
+                archive_start = bank["offset"] + layer * (bank["bytes"] // layer_count)
                 for pe, sink in enumerate(sinks):
                     for c in self.execution_cores[next_layer, next_stage] - {sink}:
-                        expected[
-                            next_layer,
-                            "Hidden archive read",
-                            sink,
-                            c,
-                            pe,
-                            archive_start + pe * bytes_per_lane,
-                            packet["offset"] + pe * (packet["bytes"] // self.pes),
-                            bytes_per_lane,
-                        ] = 2**64 - 1
+                        payload = (
+                            self.residual_packet_payload("hidden", layer, pe)
+                            if self.packed_residual
+                            else (
+                                archive_start + pe * bytes_per_lane,
+                                packet["offset"] + pe * (packet["bytes"] // self.pes),
+                                bytes_per_lane,
+                            )
+                        )
+                        expected[(next_layer, "Hidden archive read", sink, c, pe, *payload)] = 2**64 - 1
             else:
                 assembly_start = kernel_begins[layer, "DISTRIBUTE_DOWN"]
                 (sink,) = self.execution_cores[layer, "DISTRIBUTE_DOWN"]
@@ -488,7 +525,7 @@ class Communication:
                             src,
                             collector,
                             pe,
-                            *self.ffn_payload(low, high, pe, gather=False),
+                            *self.ffn_payload(layer, src, low, high, pe, gather=False),
                         )
                     ] = self.ffn_publications[layer, src, pe] if self.down_fused else down_start
 
@@ -508,7 +545,7 @@ class Communication:
                                 collector,
                                 core,
                                 pe,
-                                *self.ffn_payload(begin, end, pe, gather=True),
+                                *self.ffn_payload(layer, core, begin, end, pe, gather=True),
                             )
                         ] = assembly_start
                     if core != sink:
@@ -601,38 +638,34 @@ class Communication:
                     else packet["offset"] + pe * (packet["bytes"] // self.pes)
                 )
                 size = record * self.pes if self.coalesced_output else record
+                target = archive["offset"] + row * record
+                if self.packed_residual:
+                    raw = self.scratch["attention_fallback"]
+                    address, size = self.scratch["output_shard"]["offset"], self.scratch["output_shard"]["bytes"]
+                    target = raw["offset"] + row // self.pes * size
                 if owner != core:
-                    expected[
-                        layer,
-                        "Attention archive shard",
-                        core,
-                        owner,
-                        pe,
-                        address,
-                        archive["offset"] + row * record,
-                        size,
-                    ] = deadline
+                    expected[layer, "Attention archive shard", core, owner, pe, address, target, size] = deadline
             for core in self.execution_cores[layer, self.ffn_stage]:
                 for pe in range(self.pes):
                     owner = (root + pe * (qkv // self.pes)) % self.deployed_cores
                     if owner != core:
-                        expected[
-                            layer,
-                            "Attention archive read",
-                            owner,
-                            core,
-                            pe,
-                            archive["offset"] + pe * lanes,
-                            packet["offset"] + pe * (packet["bytes"] // self.pes),
-                            lanes,
-                        ] = 2**64 - 1
+                        payload = (
+                            self.residual_packet_payload("attention", layer, pe)
+                            if self.packed_residual
+                            else (
+                                archive["offset"] + pe * lanes,
+                                packet["offset"] + pe * (packet["bytes"] // self.pes),
+                                lanes,
+                            )
+                        )
+                        expected[(layer, "Attention archive read", owner, core, pe, *payload)] = 2**64 - 1
         return expected
 
     def fused_transfer_category(self, src, dst, issuer, source, target, size):
         if issuer == dst:
             for field, label in (
                 ("attention_archive", "Attention archive read"),
-                ("attention_fallback", "Attention fallback read"),
+                ("attention_fallback", "Attention archive read" if self.packed_residual else "Attention fallback read"),
                 ("context_archive", "Context gather"),
                 ("context", "Context fallback read"),
                 ("ffn_archive", "FFN input gather"),
@@ -643,11 +676,14 @@ class Communication:
         if issuer == src:
             for field, label in (
                 ("attention_archive", "Attention archive shard"),
-                ("attention_fallback", "Attention output fallback"),
+                (
+                    "attention_fallback",
+                    "Attention archive shard" if self.packed_residual else "Attention output fallback",
+                ),
                 ("ffn_archive", "FFN activation shard"),
                 ("ffn_input", "FFN activation fallback"),
                 ("hidden_archive", "FFN output shard"),
-                ("hidden_fallback", "FFN output fallback"),
+                ("hidden_fallback", "FFN output shard" if self.packed_residual else "FFN output fallback"),
             ):
                 if self.contains(field, target, size):
                     return label
@@ -678,10 +714,10 @@ class Communication:
             if stage == "DOWN_PROJECT" and core == dst and self.contains("ffn_input", source_offset, size):
                 return "FFN input fallback read"
         if "hidden_fallback" in self.scratch:
-            if stage in ("QKV", "VOCAB"):
+            if src >= 0 and dst >= 0 and stage in ("QKV", "VOCAB"):
                 return (
                     "Hidden fallback read"
-                    if self.contains("hidden_fallback", source_offset, size)
+                    if not self.packed_residual and self.contains("hidden_fallback", source_offset, size)
                     else "Hidden archive read"
                 )
             if stage == "DOWN_PROJECT" and dst != core and self.contains("hidden_fallback", destination_offset, size):
@@ -707,6 +743,8 @@ class Communication:
             require(beg >= self.ffn_acquires[actor], "FFN read before its collector published")
         if self.down_fused and group == "FFN activation fallback":
             require(end <= self.ffn_publications[actor], "Raw FFN shard published too early")
+        if self.ffn_stream and group in ("FFN activation fallback", "FFN input fallback read"):
+            raise ValueError("FFN archive must carry its raw records inline")
         if self.coalesced_output and group in ("Attention archive shard", "FFN output shard"):
             uploader, ready, released = self.packet_uploads[layer, core]
             require(pe == uploader and ready <= beg <= end <= released, "Invalid output packet upload lifetime")
@@ -736,6 +774,64 @@ class Communication:
         )
         self.candidate_sources.remove(source)
 
+    def head_owned_transfers(self):
+        prepared = self.scratch["prepared"]
+        head_bytes = prepared["bytes"] // self.pes
+        context = self.kv["bytes"] // (len(self.manifest["layers"]) * 8 * 2 * head_bytes)
+        inf = 2**64 - 1
+        expected = {}
+        for layer in self.manifest["layers"]:
+            root = self.layer_root(layer)
+            for head in range(8):
+                leader = (root + head * self.pes) % self.deployed_cores
+                q1 = (leader + 1) % self.deployed_cores
+                _, _, release = self.prepared_heads[layer, q1]
+                acquired = self.qkv_head_acquires.get((layer, leader, 1, 1), 0)
+                query = prepared["offset"] + head_bytes
+                expected[layer, "QKV gather", leader, 1, q1, query, leader, query, head_bytes] = (
+                    max(release, acquired),
+                    inf,
+                )
+                for projection in (2, 3):
+                    owner = (leader + projection) % self.deployed_cores
+                    pe, ready, sent = self.prepared_heads[layer, owner]
+                    src = prepared["offset"] + projection * head_bytes
+                    dst = (((layer * 8 + head) * 2 + projection - 2) * context + self.manifest["position"]) * head_bytes
+                    expected[layer, "KV append", owner, pe, owner, src, -1, dst, head_bytes] = ready, sent
+        return expected
+
+    def check_kv_page(self, layer, core, pe, source, size, begin, end):
+        head_bytes = self.scratch["prepared"]["bytes"] // self.pes
+        context = self.kv["bytes"] // (len(self.manifest["layers"]) * 8 * 2 * head_bytes)
+        page, timestep = divmod(source // head_bytes, context)
+        head, kind = divmod(page - layer * 8 * 2, 2)
+        position = self.manifest["position"]
+        require(
+            0 <= head < 8
+            and core == (self.layer_root(layer) + head * self.pes) % self.deployed_cores
+            and source % head_bytes == 0
+            and size % head_bytes == 0
+            and timestep + size // head_bytes <= position + 1,
+            "Invalid attention KV page",
+        )
+        if layer > 0:
+            publication = layer, core, 2 + kind
+            if timestep + size // head_bytes == position + 1:
+                require(
+                    begin >= self.qkv_head_acquires[(*publication, pe)],
+                    "Attention read the current KV page before acquiring its append",
+                )
+            elif end < self.qkv_head_releases[publication]:
+                self.sync["prefix_kv_pages_before_append"] += 1
+
+    def check_head_transfer(self, pending, route, begin, end):
+        layer, group, core, pe, _, source, _, _, size = route
+        if group == "KV read":
+            self.check_kv_page(layer, core, pe, source, size, begin, end)
+            return
+        lifetime = pending.pop(route, None)
+        require(lifetime is not None and lifetime[0] <= begin <= end <= lifetime[1], "Invalid QKV head transfer")
+
     def transfers(self):
         mode = self.manifest["mode"]
         attention_rows = self.manifest.get("attention_output") == "row_sharded"
@@ -745,6 +841,9 @@ class Communication:
         if attention_archive:
             paths = self.lane_archive_paths if self.lane_residual else self.attention_archive_paths
             ffn_paths.update(paths(attention_archive))
+        ffn_shards = self.ffn_weight_shards()[0] if self.ffn_stream else {}
+        ffn_uploads = Counter()
+        qkv_transfers = self.head_owned_transfers() if self.head_owned_qkv else {}
         for beg, end, layer, stage, core, pe, src, so, dst, do, n in events(self.run, "transfer"):
             task, name = self.window(beg, end, layer, stage, core, pe)
             require(n > 0 and src != dst and core in (src, dst), "Transfer endpoints or issuer")
@@ -754,6 +853,9 @@ class Communication:
                     "Transfer crosses an application window",
                 )
             group = self.transfer_category(name, src, dst, core, so, do, n)
+            if self.head_owned_qkv and group in ("KV read", "QKV gather", "KV append"):
+                route = layer, group, core, pe, src, so, dst, do, n
+                self.check_head_transfer(qkv_transfers, route, beg, end)
             if group == "Context gather" and "context_packet_bytes" in self.manifest:
                 require(n == self.manifest["context_packet_bytes"], "Unexpected attention context packet width")
             self.check_archive_transfer_time(group, name, layer, core, pe, src, beg, end)
@@ -769,7 +871,16 @@ class Communication:
                 "Attention archive shard",
                 "Attention archive read",
             ):
-                deadline = ffn_paths.pop((layer, group, src, dst, pe, so, do, n), None)
+                observed_size = n
+                if self.ffn_stream and group == "FFN activation shard":
+                    lo, hi = ffn_shards[layer, core]
+                    records = (hi - lo) // 32
+                    size = n - FFN_SOURCE_HEADER_BYTES
+                    require(records * 46 <= size <= records * 65, "Invalid FFN source size")
+                    lane = core // (self.deployed_cores // self.pes)
+                    ffn_uploads[layer, lane] += size
+                    observed_size = None
+                deadline = ffn_paths.pop((layer, group, src, dst, pe, so, do, observed_size), None)
                 require(deadline is not None and end <= deadline, f"Invalid or late {group} at layer {layer}")
             if group == "Attention output shard":
                 layout = self.scratch["after_attention"]
@@ -828,13 +939,56 @@ class Communication:
         if mode == "compact":
             expected = 28 * (2 - attention_rows - ffn_rows)
             require(len(self.mailbox_writes) == expected, "Missing projection inbox pushes in a decoder layer")
+        require(not qkv_transfers, "Missing prepared query or KV append")
         require(not ffn_paths, "Missing completed projection shard transfers")
+        for (layer, lane), (compactor, size) in self.ffn_stream_sizes.items():
+            lo, hi = ffn_shards[layer, compactor]
+            records = (hi - lo) // 32
+            local_size = size - ffn_uploads[layer, lane]
+            require(records * 46 <= local_size <= records * 65, "Packed FFN range does not match source transfers")
         require(not self.candidate_sources, "Missing final candidate transfers")
 
+    def residual_lane_word(self, rows, writers, readers, reset, key):
+        if not self.packed_residual:
+            return self.counted_word(rows, writers, readers, reset)
+        kind, layer, lane = key
+        if kind == "attention":
+            owner = (self.layer_root(layer) + lane * 8) % self.deployed_cores
+        else:
+            owner = self.manifest["hidden_archive_cores"][layer][lane]
+        count = len(writers)
+        shards, [acquire], _ = self.counted_word(
+            [row for row in rows if row[6] <= count], writers, {(owner, lane)}, reset
+        )
+        stores = [row for row in rows if row[5] and row[6] > count]
+        require(len(stores) == 1 and stores[0][2:4] == (owner, lane), "Missing packed residual producer")
+        begin, _, _, _, task, _, size = stores[0]
+        lane_count = self.scratch["hidden"]["bytes"] // (2 * self.pes)
+        require(
+            acquire[1] <= begin and 6 + lane_count * 11 // 8 <= size <= 5 + 2 * lane_count, "Invalid packed residual"
+        )
+        clear = next(row[0] for row in rows if row[5] and not row[6])
+        loads = [row for row in rows if not row[5] and row[6] > count]
+        require(
+            len(loads) == len(readers)
+            and {row[2:4] for row in loads} == readers
+            and all(row[6] == size and begin <= row[1] <= clear for row in loads),
+            "Invalid packed residual consumers",
+        )
+        self.residual_packets[key] = size
+        self.add(
+            acquire[1],
+            owner,
+            lane,
+            f"Pack {kind} residual",
+            "qwen.stage",
+            {"task_id": task, "layer": layer, "lane": lane, "payload_bytes": size},
+            "X",
+            dur=(begin - acquire[1]) / 1000,
+        )
+        return shards, loads, begin
+
     def lane_sync(self, lane_events, norm_publications):
-        shards_per_lane = self.scratch["after_attention"]["bytes"] // self.scratch["output_shard"]["bytes"]
-        if self.coalesced_output:
-            shards_per_lane //= self.pes
         completions = defaultdict(list)
         wait_ns = 0
         for layer in self.manifest["layers"]:
@@ -842,9 +996,6 @@ class Communication:
             qkv = len(self.execution_cores[layer, "QKV"])
             for lane in range(self.pes):
                 rows = lane_events.pop((layer, lane), [])
-                writes = [item for item in rows if item[5] and item[6]]
-                clears = [item for item in rows if item[5] and not item[6]]
-                reads = [item for item in rows if not item[5]]
                 first_rank = lane * (qkv // self.pes)
                 writers = {
                     ((root + rank) % self.deployed_cores, pe)
@@ -853,30 +1004,14 @@ class Communication:
                 }
                 if self.coalesced_output:
                     writers = {(core, self.packet_uploads[layer, core][0]) for core, _ in writers}
-                require(
-                    len(writes) == shards_per_lane
-                    and {item[2:4] for item in writes} == writers
-                    and {item[6] for item in writes} == set(range(1, shards_per_lane + 1)),
-                    "Invalid attention lane publishers",
+                consumers = {(core, lane) for core in range(self.deployed_cores)}
+                writes, reads, latest_begin = self.residual_lane_word(
+                    rows, writers, consumers, ((root + 1) % self.deployed_cores, lane), ("attention", layer, lane)
                 )
-                require(
-                    len(reads) == self.deployed_cores
-                    and {item[2] for item in reads} == set(range(self.deployed_cores)),
-                    "Invalid attention lane consumers",
-                )
-                require(
-                    len(clears) == 1 and clears[0][2:4] == ((root + 1) % self.deployed_cores, lane),
-                    "Invalid attention lane reset",
-                )
-                latest_begin = max(item[0] for item in writes)
                 completions[layer].append(latest_begin)
                 for start, _, core, pe, _, _, _ in writes:
                     self.attention_publications[layer, core, pe] = start
                 for start, end, core, pe, task, _, value in reads:
-                    require(
-                        value == shards_per_lane and pe == lane and latest_begin <= end <= clears[0][0],
-                        "Attention wait released outside its lane lifetime",
-                    )
                     self.attention_acquires[layer, core, pe] = end
                     wait_ns += end - start
                     self.add(
@@ -885,7 +1020,12 @@ class Communication:
                         pe,
                         "Wait for attention lane",
                         "qwen.wait",
-                        {"layer": layer, "task_id": task, "lane": lane, "observed_shards": value},
+                        {
+                            "layer": layer,
+                            "task_id": task,
+                            "lane": lane,
+                            ("payload_bytes" if self.packed_residual else "observed_shards"): value,
+                        },
                         "X",
                         dur=(end - start) / 1000,
                     )
@@ -898,7 +1038,7 @@ class Communication:
                 acquired,
                 core,
                 pe,
-                "FFN input and RMS partial",
+                "Load FFN residual and RMS partial" if self.packed_residual else "FFN input and RMS partial",
                 "qwen.compute",
                 {"layer": layer, "task_id": task, "lane": pe},
                 "X",
@@ -915,10 +1055,50 @@ class Communication:
             early_rms_layers=len(early),
         )
 
-    def collector_sync(self, collector_events, input_publications):
+    def packed_ffn_sync(self, rows, layer, lane, collector_ready, reset, consumers, producers, shards):
+        _, acquired, collector, _, _, _, _ = collector_ready
+        publishes = [r for r in rows if r[5] and r[6]]
+        reads = [r for r in rows if not r[5]]
+        require(len(publishes) == 1 and publishes[0][2:4] == (collector, lane), "Invalid packed FFN publisher")
+        start, _, _, _, task, _, size = publishes[0]
+        records = sum((shards[layer, c][1] - shards[layer, c][0]) // 32 for c in producers)
+        require(acquired <= start and records * 46 <= size <= records * 65, "Invalid packed FFN range")
+        require(
+            len(reads) == len(consumers) and {(r[2], r[3]) for r in reads} == {(c, lane) for c in consumers},
+            "Invalid packed FFN consumers",
+        )
+        self.ffn_stream_sizes[layer, lane] = collector, size
+        self.add(
+            acquired,
+            collector,
+            lane,
+            "Pack FFN input",
+            "qwen.stage",
+            {"layer": layer, "task_id": task, "lane": lane, "payload_bytes": size},
+            "X",
+            dur=(start - acquired) / 1000,
+        )
+        for begin, end, core, pe, task, _, value in reads:
+            require(
+                begin <= end <= reset[0] and start <= end and value == size,
+                "Invalid packed FFN lifetime",
+            )
+            self.ffn_acquires[layer, core, pe] = end
+            self.add(
+                begin,
+                core,
+                pe,
+                "Wait for packed FFN input",
+                "qwen.wait",
+                {"layer": layer, "task_id": task, "lane": lane, "payload_bytes": size},
+                "X",
+                dur=(end - begin) / 1000,
+            )
+
+    def collector_sync(self, collector_events, input_publications, packed_events):
         width = self.deployed_cores // self.pes
         layers = self.manifest["layers"]
-        _, down_rows = self.ffn_weight_shards()
+        shards, down_rows = self.ffn_weight_shards()
         last_publish = {}
         early = set()
         for layer in layers:
@@ -938,8 +1118,9 @@ class Communication:
                     and {row[6] for row in writes} == set(range(1, width + 1)),
                     "Invalid FFN collector publishers",
                 )
+                consumers = {min(set(producers) & down_cores)} if self.ffn_stream else down_cores
                 require(
-                    len(reads) == len(down_cores) and {row[2] for row in reads} == down_cores,
+                    len(reads) == len(consumers) and {row[2] for row in reads} == consumers,
                     "Invalid FFN collector consumers",
                 )
                 require(len(clears) == 1 and clears[0][2:4] == (reset_core, lane), "Invalid FFN collector reset")
@@ -951,7 +1132,8 @@ class Communication:
                     require(
                         pe == lane and value == width and completion <= end <= clears[0][0], "FFN collector lifetime"
                     )
-                    self.ffn_acquires[layer, core, pe] = end
+                    if not self.ffn_stream:
+                        self.ffn_acquires[layer, core, pe] = end
                     self.add(
                         begin,
                         core,
@@ -962,6 +1144,18 @@ class Communication:
                         "X",
                         dur=(end - begin) / 1000,
                     )
+                if self.ffn_stream:
+                    self.packed_ffn_sync(
+                        packed_events.pop((layer, lane), []),
+                        layer,
+                        lane,
+                        reads[0],
+                        clears[0],
+                        down_cores,
+                        producers,
+                        shards,
+                    )
+        require(not packed_events, "Unexpected packed FFN archive")
         require(not collector_events and self.ffn_acquires.keys() == input_publications.keys(), "Missing down input")
         for (layer, core, pe), (begin, end, task) in input_publications.items():
             acquired = self.ffn_acquires[layer, core, pe]
@@ -1056,6 +1250,33 @@ class Communication:
         )
         return writes, reads, last
 
+    def qkv_projection_sync(self, counters):
+        for layer in self.manifest["layers"]:
+            for core in self.execution_cores[layer, "QKV"]:
+                records = counters.pop((layer, core), [])
+                last = [row for row in records if row[5] and row[6] == self.pes]
+                require(len(last) == 1, "QKV projection missing its final PE")
+                _, start, _, pe, task, _, _ = last[0]
+                self.counted_word(records, {(core, p) for p in range(self.pes)}, set(), (core, pe))
+                finish = next(row[0] for row in records if not row[6])
+                require(start <= finish, "Prepared head published before its projection")
+                self.prepared_heads[layer, core] = pe, start, finish
+                self.add(
+                    start,
+                    core,
+                    pe,
+                    "Prepare QKV head",
+                    "qwen.stage",
+                    {
+                        "layer": layer,
+                        "task_id": task,
+                        "projection": (core - self.layer_root(layer)) % self.deployed_cores % self.pes,
+                    },
+                    "X",
+                    dur=(finish - start) / 1000,
+                )
+        require(not counters, "Unexpected QKV local projection counter")
+
     def context_sync(self, words, layer, root):
         if not self.resident_decoder:
             return
@@ -1079,6 +1300,33 @@ class Communication:
                     dur=(end - begin) / 1000,
                 )
 
+    def qkv_operand_sync(self, words, layer, head, leader):
+        labels = ("Q0", "Q1", "K append", "V append")
+        read_pes = (range(self.pes), (1,), (self.pes - 1,), (self.pes - 1,))
+        for projection, (label, readers) in enumerate(zip(labels, read_pes, strict=True)):
+            owner = (leader + projection) % self.deployed_cores
+            prepare_pe, _, ready = self.prepared_heads[layer, owner]
+            records = words.pop((layer, 17, leader, projection), [])
+            _, reads, release = self.counted_word(
+                records, {(owner, prepare_pe)}, {(leader, p) for p in readers}, (leader, projection)
+            )
+            require(ready <= release, "QKV operand released before its owner prepared it")
+            key = layer, leader, projection
+            self.qkv_head_releases[key] = release
+            for begin, end, core, pe, task, _, _ in reads:
+                self.qkv_head_acquires[(*key, pe)] = end
+                args = {
+                    "layer": layer,
+                    "task_id": task,
+                    "kv_head": head,
+                    "operand": label,
+                    "producer_core": owner,
+                    "producer_pe": prepare_pe,
+                }
+                self.add(begin, core, pe, f"Wait for {label}", "qwen.wait", args, "X", dur=(end - begin) / 1000)
+                if owner != core:
+                    self.edge((release, owner, prepare_pe, args), (end, core, pe, args), f"{label} ready")
+
     def cross_layer_sync(self, words, partials, signals, roles):
         if not self.cross_layer:
             return
@@ -1094,7 +1342,9 @@ class Communication:
                 }
                 readers = {(core, lane) for core in self.execution_cores[layer, "QKV"]}
                 recorded = words.pop((layer - 1, 16, previous_root, lane), [])
-                writes, reads, last = self.counted_word(recorded, writers, readers, (root, lane))
+                writes, reads, last = self.residual_lane_word(
+                    recorded, writers, readers, (root, lane), ("hidden", layer - 1, lane)
+                )
                 last_lane_release[layer] = max(last_lane_release.get(layer, 0), last)
                 for begin, _, core, pe, _, _, _ in writes:
                     self.hidden_releases[layer - 1, core, pe] = begin
@@ -1106,13 +1356,21 @@ class Communication:
                         pe,
                         "Wait for hidden residual lane",
                         "qwen.wait",
-                        {"layer": layer, "task_id": task, "lane": lane, "observed_packets": value},
+                        {
+                            "layer": layer,
+                            "task_id": task,
+                            "lane": lane,
+                            ("payload_bytes" if self.packed_residual else "observed_packets"): value,
+                        },
                         "X",
                         dur=(end - begin) / 1000,
                     )
             self.context_sync(words, layer, root)
             for head in range(8):
                 leader = (root + head * self.pes) % self.deployed_cores
+                if self.head_owned_qkv:
+                    self.qkv_operand_sync(words, layer, head, leader)
+                    continue
                 writers = {
                     ((leader + rank) % self.deployed_cores, pe) for rank in range(self.pes) for pe in range(self.pes)
                 }
@@ -1141,7 +1399,7 @@ class Communication:
                 acquired,
                 core,
                 pe,
-                "QKV input and RMS partial",
+                "Load QKV residual and RMS partial" if self.packed_residual else "QKV input and RMS partial",
                 "qwen.compute",
                 {"layer": layer, "task_id": task, "lane": pe},
                 "X",
@@ -1161,7 +1419,9 @@ class Communication:
             lane_cores = {(root + rank) % self.deployed_cores for rank in range(lane * 8 + 1, (lane + 1) * 8, 2)}
             writers = {(core, self.packet_uploads[layer, core][0]) for core in lane_cores}
             readers = {(core, lane) for core in range(self.deployed_cores)}
-            writes, reads, last = self.counted_word(words.pop((layer, 16, root, lane), []), writers, readers, selector)
+            writes, reads, last = self.residual_lane_word(
+                words.pop((layer, 16, root, lane), []), writers, readers, selector, ("hidden", layer, lane)
+            )
             publication_bounds.append(last)
             for begin, _, core, pe, _, _, _ in writes:
                 self.hidden_releases[layer, core, pe] = begin
@@ -1173,7 +1433,12 @@ class Communication:
                     pe,
                     "Wait for final residual lane",
                     "qwen.wait",
-                    {"layer": layer, "task_id": task, "lane": pe, "observed_packets": value},
+                    {
+                        "layer": layer,
+                        "task_id": task,
+                        "lane": pe,
+                        ("payload_bytes" if self.packed_residual else "observed_packets"): value,
+                    },
                     "X",
                     dur=(end - begin) / 1000,
                 )
@@ -1185,7 +1450,7 @@ class Communication:
                 acquired,
                 core,
                 pe,
-                "Vocabulary input and RMS partial",
+                "Load final residual and RMS partial" if self.packed_residual else "Vocabulary input and RMS partial",
                 "qwen.compute",
                 {"layer": layer, "task_id": partial[6], "lane": pe},
                 "X",
@@ -1233,6 +1498,9 @@ class Communication:
         return None
 
     def check_cross_layer_word(self, layer, name, word_layer, role, store, value):
+        if self.packed_residual and role == 16 and not store and value == self.pes:
+            require((layer, name) == (word_layer, self.ffn_stage), "Packed hidden acquire outside its producer")
+            return
         tail = self.tail_scope(word_layer, role, store, value)
         if tail is not None:
             require((layer, name) == tail, "Vocabulary word accessed in wrong phase")
@@ -1267,10 +1535,16 @@ class Communication:
         lane_events = defaultdict(list)
         norm_publications = {}
         collector_events = defaultdict(list)
+        packed_events = defaultdict(list)
         input_publications = {}
         packets = defaultdict(list)
         cross_layer_words = defaultdict(list)
         qkv_partials = {}
+        qkv_projections = defaultdict(list)
+        local_counters = {
+            6: ("QKV", qkv_projections, self.head_owned_qkv),
+            15: (self.ffn_stage, packets, self.coalesced_output),
+        }
         for beg, end, layer, stage, core, pe, offset, store, value in events(self.run, "sync"):
             task, name = self.window(beg, end, layer, stage, core, pe)
             key = layer, stage, core, pe
@@ -1286,12 +1560,14 @@ class Communication:
                 self.check_cross_layer_word(layer, name, wlayer, role, store, value)
                 cross_layer_words[wlayer, role, wcore, word % self.pes].append((beg, end, core, pe, task, store, value))
                 continue
-            if self.coalesced_output and role == 15:
+            counter = local_counters.get(role)
+            if counter and counter[2]:
+                stage_name, records, _ = counter
                 require(
-                    name == self.ffn_stage and wlayer == layer and wcore == core and word % self.pes == 0 and store,
-                    "Invalid projection output packet address",
+                    name == stage_name and wlayer == layer and wcore == core and word % self.pes == 0 and store,
+                    "Invalid local projection counter",
                 )
-                packets[layer, core].append((beg, end, core, pe, task, store, value))
+                records[layer, core].append((beg, end, core, pe, task, store, value))
                 continue
             if self.down_fused and role == 14:
                 require(
@@ -1299,7 +1575,9 @@ class Communication:
                     and wcore == (4 * wlayer + wlayer % 4) % self.deployed_cores,
                     "FFN collector word is outside its phase or owner",
                 )
-                collector_events[wlayer, word % self.pes].append((beg, end, core, pe, task, store, value))
+                packed = self.ffn_stream and value > self.deployed_cores // self.pes
+                target = packed_events if packed else collector_events
+                target[wlayer, word % self.pes].append((beg, end, core, pe, task, store, value))
                 continue
             if self.lane_residual and role == 13:
                 require(
@@ -1344,7 +1622,9 @@ class Communication:
         if self.lane_residual:
             self.lane_sync(lane_events, norm_publications)
         if self.down_fused:
-            self.collector_sync(collector_events, input_publications)
+            self.collector_sync(collector_events, input_publications, packed_events)
+        if self.head_owned_qkv:
+            self.qkv_projection_sync(qkv_projections)
         self.cross_layer_sync(cross_layer_words, qkv_partials, signals, len(roles))
         return signals
 
