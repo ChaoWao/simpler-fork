@@ -25,6 +25,8 @@ Each head group stores one lossless packed Context record in its own SRAM.
 The 16 output-projection cores form four K-column groups with four 512-row
 shards each. A head that spans two K-column groups packs each group's
 columns into a separate record. A core reads only its own columns.
+When that Context already lives on the same Core, the Output PE copies
+its BF16 rows directly from the producer's buffer.
 From the second layer, the output weight placement puts the larger slice
 of Context head 4 and the main slice of head 6 on their producing cores.
 The `output_ranks` field in `manifest.json` gives each column group's four
@@ -61,10 +63,14 @@ rounding boundary. Each core reads only the attention residual columns
 it needs. The owner of the lane that crosses the cut publishes two
 packed records. If a pair includes a final Down lane owner, that owner
 takes the column range containing most of its residual lane. Its PEs
-reuse those rows when they add the Down residual.
+reuse those rows when they add the Down residual. Other pairs prefer
+the column range already held by the local Attention output owner.
 
-Each PE computes its available K blocks into its slice of the temporary
-logits buffer. The first core applies the shared BF16 rounding order to
+When its Attention output already lives on the same Core, the Gate/up
+PE copies the original BF16 rows from the residual buffer. Each PE
+computes its available K blocks into its slice of the temporary logits
+buffer. The swimlane labels the actual column ranges in each batch. The
+first core applies the shared BF16 rounding order to
 its blocks. Each PE packs its own BF16 accumulators losslessly and
 keeps the original bytes when compression gives no savings. The last
 PE sends one packet with all four fragments and publishes their lengths
@@ -87,9 +93,11 @@ publishes the packed ranges that overlap each Down column group.
 
 A boundary range consumed by a neighboring Down group can read directly
 from the Gate/up producer if the range fits within a single packet. The
-producer publishes it once the packed bytes are in its per-layer scratch.
-The Down PE can then acquire this range while the collector waits for the
-other packets. The replay's **FFN producer slice** jump shows the transfer.
+producer publishes it from per-layer scratch before uploading to the
+collector. The upload retains only the rows that overlap a collector-served
+range, including blocks shared at an unaligned Down cut. The Down PE can
+acquire the direct range while the collector waits for the other packets.
+The replay's **FFN producer slice** and **Trimmed FFN upload** jumps show both paths.
 
 Every group contains four cores with 512 output rows each. The column boundaries
 fall on the 324-column rounding boundaries, and a packed input block that crosses
@@ -106,14 +114,20 @@ their own 128 rows. The raw BF16 copy is used when all four fragments are raw.
 Each core in the final Down column group
 owns its complete output lane. Each PE fetches any residual rows outside
 its core's Gate/up columns before adding the residual. The owner packs the
-lane locally for the next layer. Single-layer diagnostics use row shards and fixed-size compressed packets.
+lane locally for the next layer. The final Down group chooses between
+the two cores in each lane's assigned pair to let a following QKV consumer
+decode the local archive in place. It keeps the current owner if moving would
+force a Gate/up pair to give up its local Attention input. The selected cores are listed in
+`hidden_archive_cores` in the capture manifest. Single-layer diagnostics
+use row shards and fixed-size compressed packets.
 
 After layer 0, QKV and Attention also run inside the decoder task. Each head
 places Q0 and Q1 on one pair of cores and K and V on another. Each pair
 partitions the weights at column 888, a BF16 accumulation boundary. The
 Down owner packs the split residual lane into two records. Each QKV core
 reads only the columns it uses and computes its K blocks when the local
-inputs are ready. The first core packs each PE's BF16 rows independently and
+inputs are ready. QKV and vocabulary consumers reuse the raw BF16 rows
+on their own Core when the Down archive is local. The first core packs each PE's BF16 rows independently and
 sends one carry for both projections. Fragment lengths travel in the shared
 readiness word.
 The second core folds in its K blocks in the original order and prepares
@@ -122,14 +136,16 @@ computes the rotary coefficients for the token position before preparing
 its input. The core reuses the shared coefficients for the rest of the
 decode. The output projection reuses its local residual rows and fetches
 the rows outside its QKV column range.
-Each Attention leader waits for the
-Q0 and Q1 operands before scoring. Each PE checks for K and V readiness
-before reading the page that contains the new token. Historical KV pages
-can be read while the append is in flight. In full decode, two PEs each
+Each Attention PE uses one 128-row Local SRAM buffer. After the first
+layer, the PEs prefetch their entire K prefix before acquiring the Q0 and
+Q1 operands for scoring. Each PE copies its contiguous prefix in one
+transfer. The new token waits for its own K or V append and reuses the
+buffer after the prefix has been consumed. In full decode, two PEs each
 compute one query head's exponentials and denominator in token order
-while the other two prefetch the first two available V pages. The four
+while the other two prefetch their V prefixes. The four
 PEs then accumulate V over their original token ranges and in their
-original BF16 rounding order. Each first-layer attention task depends
+original BF16 rounding order. The replay identifies the token ranges of
+the measured pages and any K pages read before both queries were ready. Each first-layer attention task depends
 on its QKV Group in the calendar. The vocabulary and token
 selection stages also run inside the decoder task. Each vocabulary PE reads its
 final residual lane as soon as that lane is ready. The last PE on each

@@ -30,6 +30,7 @@ from .gate_projection import (
     decode_ffn_spill,
     direct_ffn_packet,
     down_collectors,
+    down_group_cores,
     down_residual_refetches,
     ffn_packet_spans,
     ffn_row_bounds,
@@ -94,7 +95,7 @@ def digest(path, offset=0, size=None):
     return result.hexdigest()
 
 
-def down_weight_coverage(name, shards, shape, column_cuts):
+def down_weight_coverage(name, shards, shape, column_cuts, down_tail):
     layer = int(name.split(".")[2])
     cuts = column_cuts[layer]
     require(
@@ -109,16 +110,20 @@ def down_weight_coverage(name, shards, shape, column_cuts):
         "Invalid Down column coverage",
     )
     root = (4 * layer + layer % 4) % 36
+    require(
+        len(down_tail) == 4 and all((core - root) % 36 // 2 == 12 + lane for lane, core in enumerate(down_tail)),
+        "Invalid owners for the final Down column group",
+    )
     expected = {
         (
-            (root + 2 * (4 * group + lane) + 1) % 36,
+            core,
             lane * 512,
             (lane + 1) * 512,
             (start, stop),
             (stop - start) * 512 * 2,
         )
         for group, (start, stop) in enumerate(zip(cuts, cuts[1:]))
-        for lane in range(4)
+        for lane, core in enumerate(down_group_cores(layer, group, down_tail))
     }
     observed = {(c, r["low"], r["high"], tuple(r["columns"]), r["bytes"]) for c, r in shards if r["axis"] == 0}
     require(observed == expected, f"{name} Down tile placement")
@@ -222,6 +227,7 @@ def check_gate_placement(layers, gate, cut):
 def checkpoint(root, reference, layout, manifest):
     head_owned = manifest.get("head_owned_qkv", False)
     column_cuts = manifest.get("down_column_cuts", ())
+    hidden_owners = manifest.get("hidden_archive_cores", ())
     output_cuts = manifest.get("output_column_cuts", ())
     placements = output_placements(manifest, 4)
     qkv_cuts = manifest.get("qkv_column_cuts", ())
@@ -269,7 +275,9 @@ def checkpoint(root, reference, layout, manifest):
             gate_weight_coverage(name, shards, shape, gate, gate_cut)
             continue
         if column_cuts and name.endswith("mlp.down_proj.weight"):
-            down_weight_coverage(name, shards, shape, column_cuts)
+            layer = int(name.split(".")[2])
+            down_tail = hidden_owners[layer] if hidden_owners else down_group_cores(layer, 3)
+            down_weight_coverage(name, shards, shape, column_cuts, down_tail)
             continue
         if output_cuts and name.endswith("self_attn.o_proj.weight"):
             ranks = placements[int(name.split(".")[2])] if placements else ()
@@ -577,11 +585,13 @@ def archive_lanes(
     column_groups=False,
     owners=(),
     *,
-    gate=(),
-    cut=0,
-    ffn_coalesced=False,
+    manifest,
 ):
     layers, cores, pes, roles = geometry
+    gate = manifest.get("gate_columns", ())
+    cut = manifest.get("gate_column_split", 0)
+    ffn_coalesced = manifest.get("ffn_coalesced_upload", False)
+    hidden_owners = manifest.get("hidden_archive_cores", ())
     attention = role == 13
     band_width = cores // pes
     shards = (16 // pes if coalesced else 16) if attention else band_width
@@ -607,7 +617,8 @@ def archive_lanes(
                 cuts = ()
                 if attention and gate:
                     readers = {core for core in consumers if gate_input_span(gate[layer][core], cut, lane)}
-                    extra = down_residual_refetches(layer, gate[layer], cut, lane).keys()
+                    down_tail = hidden_owners[layer] if hidden_owners else down_group_cores(layer, pes - 1)
+                    extra = down_residual_refetches(down_tail[lane], gate[layer], cut, lane).keys()
                     cuts = (0, cut, 2048)
                 rows = packed_archive_rows(rows, shards, collector, lane, readers, packed_bytes, extra, cuts)
                 readers = {collector}
@@ -990,6 +1001,7 @@ def column_lifetimes(slots, geometry, manifest):
     collectors = manifest.get("ffn_collectors", ())
     packed_down = manifest.get("packed_down_carry", False)
     ffn_coalesced = manifest.get("ffn_coalesced_upload", False)
+    hidden_owners = manifest.get("hidden_archive_cores", ())
 
     def check(layer, role, core, index, publisher, reader_pes, reset, max_bytes, direct=None):
         address = ((layer * roles + role) * cores + core) * pes * 4 + index * 4
@@ -1017,13 +1029,13 @@ def column_lifetimes(slots, geometry, manifest):
         )
 
     for layer in range(layers):
-        root = (4 * layer + layer % 4) % cores
-        actors = [[(root + 2 * (group * pes + lane) + 1) % cores for lane in range(pes)] for group in range(pes)]
+        down_tail = hidden_owners[layer] if hidden_owners else ()
+        actors = [down_group_cores(layer, group, down_tail) for group in range(pes)]
         all_cores = {c for group in actors for c in group}
         width = cores // pes
         if collectors:
             expected = (
-                down_collectors(layer, manifest["gate_columns"][layer])
+                down_collectors(layer, manifest["gate_columns"][layer], down_tail)
                 if ffn_coalesced
                 else [
                     min((c for c in group if c // width == lane), default=group[0]) for lane, group in enumerate(actors)
@@ -1292,8 +1304,7 @@ def kernel_sync(run, capacity, manifest, coalesced):
             attention_packet_bytes,
             column_groups,
             attention_owners,
-            gate=gate,
-            cut=cut,
+            manifest=manifest,
         )
     if down_fused:
         ffn_packet_bytes = core_count // pe_count * 6 * 65 if packed_ffn else 0
@@ -1305,8 +1316,7 @@ def kernel_sync(run, capacity, manifest, coalesced):
             ffn_packet_bytes,
             column_groups,
             collectors,
-            gate=gate,
-            ffn_coalesced=manifest.get("ffn_coalesced_upload", False),
+            manifest=manifest,
         )
     if coalesced:
         local_projection_lifetimes(

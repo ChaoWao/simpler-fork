@@ -8,6 +8,8 @@
 # -----------------------------------------------------------------------------------------------------------
 """Static Gate/up row ownership and residual intervals for Qwen TP36."""
 
+from .output_projection import QKV_COLUMN_CUTS, output_compute_ranks, qkv_input_span
+
 GATE_COLUMN_SPLIT = 888
 GATE_PART_DONE = 27
 GATE_CARRY_READY = 28
@@ -31,17 +33,41 @@ def ffn_row_bounds(layer):
     return boundaries
 
 
-def down_lane_core(layer, lane):
+def attention_tail_cores(layer, initial_layer=0):
     root = (4 * layer + layer % 4) % CORES
-    return (root + 25 + 2 * lane) % CORES
+    return tuple((root + rank) % CORES for rank in output_compute_ranks(layer > initial_layer)[-PES:])
 
 
-def gate_partners(layer):
+def down_tail_cores(layer, final_layer, initial_layer=0):
+    owners = down_group_cores(layer, PES - 1)
+    if layer == final_layer:
+        return owners
+    attention = attention_tail_cores(layer, initial_layer)
+    baseline_gate = gate_partners(layer)
+    next_root = (4 * (layer + 1) + (layer + 1) % 4) % CORES
+    result = []
+    for lane, owner in enumerate(owners):
+        alternate = (owner - 1) % CORES
+        rank, alternate_rank = (owner - next_root) % CORES, (alternate - next_root) % CORES
+        if (
+            (rank >= 32 or not qkv_input_span(rank, lane, QKV_COLUMN_CUTS, PES))
+            and alternate_rank < 32
+            and qkv_input_span(alternate_rank, lane, QKV_COLUMN_CUTS, PES)
+            # The same Gate/up pair cannot keep both owners on the same column range.
+            and not (owner == attention[lane] and abs(baseline_gate[owner]) == alternate + 1)
+        ):
+            owner = alternate
+        result.append(owner)
+    return tuple(result)
+
+
+def gate_partners(layer, down_tail=(), attention_tail=()):
     # Each nine-core band contains one rotating singleton and four contiguous pairs.
     layout = ((0, 3, 1), (3, 4, 0), (1, 4, 1), (3, 1, 1))
-    owners = [down_lane_core(layer, lane) for lane in range(PES)]
+    owners = down_group_cores(layer, PES - 1, down_tail)
     first_lanes = (GATE_COLUMN_SPLIT + LANE_ROWS // 2) // LANE_ROWS
     first_owners, last_owners = owners[:first_lanes], owners[first_lanes:]
+    attention_first, attention_last = attention_tail[:first_lanes], attention_tail[first_lanes:]
     partners = [0] * CORES
     for band, (shift, step, direction) in enumerate(layout):
         start = band * 9
@@ -51,6 +77,10 @@ def gate_partners(layer):
             if a in first_owners or b in last_owners:
                 low, high = a, b
             elif b in first_owners or a in last_owners:
+                low, high = b, a
+            elif a in attention_first or b in attention_last:
+                low, high = a, b
+            elif b in attention_first or a in attention_last:
                 low, high = b, a
             else:
                 low, high = (a, b) if layer % 2 == direction else (b, a)
@@ -70,9 +100,8 @@ def gate_input_span(partner, cut, lane):
     return (low, high) if low < high else None
 
 
-def down_residual_refetches(layer, partners, cut, lane):
+def down_residual_refetches(core, partners, cut, lane):
     """Missing raw residual intervals keyed by the final Down issuer."""
-    core = down_lane_core(layer, lane)
     partner = partners[core]
     if not partner:
         return {}
@@ -109,16 +138,18 @@ def gate_carry_fragments(word, rows, packed):
     return sizes if all(size <= limit for size, limit in zip(sizes, raw, strict=True)) else ()
 
 
-def down_group_cores(layer, group):
+def down_group_cores(layer, group, down_tail=()):
+    if down_tail and group == PES - 1:
+        return tuple(down_tail)
     root = (4 * layer + layer % 4) % CORES
-    return [(root + 2 * (group * PES + lane) + 1) % CORES for lane in range(PES)]
+    return tuple((root + 2 * (group * PES + lane) + 1) % CORES for lane in range(PES))
 
 
-def prefer_local_gate_publishers(layer, partners, attention_owners):
-    pinned = set(attention_owners) | {down_lane_core(layer, lane) for lane in range(PES)}
+def prefer_local_gate_publishers(layer, partners, attention_owners, down_tail):
+    pinned = set(attention_owners) | set(down_tail)
     widths = ffn_widths(layer)
     band_width = CORES // PES
-    for band, collector in enumerate(down_collectors(layer, partners)):
+    for band, collector in enumerate(down_collectors(layer, partners, down_tail)):
         start, stop = band * band_width, (band + 1) * band_width
         retained = sum(
             widths[core]
@@ -126,7 +157,7 @@ def prefer_local_gate_publishers(layer, partners, attention_owners):
             if (partners[core] - 1 if partners[core] > 0 else core) == collector
         )
         best = None
-        for core in down_group_cores(layer, band):
+        for core in down_group_cores(layer, band, down_tail):
             if core in pinned or not start <= core < stop or partners[core] <= 0:
                 continue
             peer = partners[core] - 1
@@ -139,12 +170,12 @@ def prefer_local_gate_publishers(layer, partners, attention_owners):
             partners[peer] *= -1
 
 
-def down_collectors(layer, partners):
+def down_collectors(layer, partners, down_tail=()):
     width = CORES // PES
     result = []
     widths = ffn_widths(layer)
     for group in range(PES):
-        cores = down_group_cores(layer, group)
+        cores = down_group_cores(layer, group, down_tail)
         current = min((core for core in cores if core // width == group), default=cores[0])
         local = dict.fromkeys(cores, 0)
         for logical in range(group * width, (group + 1) * width):
@@ -177,6 +208,22 @@ def direct_ffn_packet(layer, cuts, partners, band, group):
         if bounds[logical] <= first and stop <= bounds[logical + count]:
             return logical
     return None
+
+
+def collector_ffn_rows(layer, cuts, partners, logical, count):
+    bounds = ffn_row_bounds(layer)
+    begin, end = bounds[logical], bounds[logical + count]
+    band = logical // (CORES // PES)
+    retained = [
+        (max(begin, start // 32 * 32), min(end, (stop + 31) // 32 * 32))
+        for group, (start, stop) in enumerate(zip(cuts, cuts[1:]))
+        if start // 32 * 32 < end
+        and (stop + 31) // 32 * 32 > begin
+        and direct_ffn_packet(layer, cuts, partners, band, group) != logical
+    ]
+    if not retained:
+        return begin, begin
+    return retained[0][0], retained[-1][1]
 
 
 def decode_ffn_spill(word):

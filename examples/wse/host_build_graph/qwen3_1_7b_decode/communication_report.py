@@ -22,8 +22,10 @@ from .gate_projection import (
     FFN_SPILL_BYTES,
     GATE_CARRY_READY,
     GATE_PART_DONE,
+    collector_ffn_rows,
     decode_ffn_spill,
     direct_ffn_packet,
+    down_group_cores,
     down_residual_refetches,
     ffn_packet_spans,
     ffn_row_bounds,
@@ -69,6 +71,8 @@ QKV_ROTARY_PREPARE = QKV_CHUNK_COMPUTE + (1 << QKV_CHUNKS) - 1
 GATE_SLICE_COMPUTE = QKV_ROTARY_PREPARE + 1
 GATE_CARRY_FOLD = GATE_SLICE_COMPUTE + 1
 OUTPUT_CHUNK_COMPUTE = GATE_CARRY_FOLD + 1
+GATE_CHUNK_COMPUTE = OUTPUT_CHUNK_COMPUTE + 3
+GATE_CHUNK_LIMIT = GATE_CHUNK_COMPUTE + 15
 
 
 def read_json(path):
@@ -391,9 +395,10 @@ class Communication:
                 first, last = self.output_computes.get(key, (begin, end))
                 self.output_computes[key] = min(first, begin), max(last, end)
                 continue
-            if stage == GATE_SLICE_COMPUTE:
+            if stage == GATE_SLICE_COMPUTE or GATE_CHUNK_COMPUTE <= stage < GATE_CHUNK_LIMIT:
                 require(self.gate, "Unexpected Gate/up interval")
-                self.gate_chunks[layer, core, pe].append((begin, end))
+                mask = stage - GATE_CHUNK_COMPUTE + 1 if stage >= GATE_CHUNK_COMPUTE else 0
+                self.gate_chunks[layer, core, pe].append((begin, end, mask))
                 continue
             if stage == QKV_ROTARY_PREPARE:
                 key = layer, core
@@ -1092,7 +1097,38 @@ class Communication:
                     expected[layer, "KV append", owner, pe, owner, src, -1, dst, head_bytes] = ready, sent
         return expected
 
-    def check_kv_page(self, layer, core, pe, source, size, begin, end):
+    def kv_page_paths(self):
+        rows = self.manifest.get("kv_page_rows")
+        if rows is None:
+            return set()
+        head_bytes = self.scratch["prepared"]["bytes"] // self.pes
+        context = self.kv["bytes"] // (len(self.manifest["layers"]) * 8 * 2 * head_bytes)
+        position = self.manifest["position"]
+        require(0 < rows <= context, "Invalid attention KV page size")
+        page_bytes = rows * head_bytes
+        scratch = self.scratch["kv_page"]
+        buffers, remainder = divmod(scratch["bytes"], self.pes * page_bytes)
+        require(buffers in (1, 2) and remainder == 0, "Invalid attention KV buffer")
+        expected = set()
+        for layer in self.manifest["layers"]:
+            for head in range(8):
+                core = (self.layer_root(layer) + head * self.pes) % self.deployed_cores
+                for pe in range(self.pes):
+                    first = (position + 1) * pe // self.pes
+                    end = (position + 1) * (pe + 1) // self.pes
+                    prefix_end = min(end, position)
+                    pages = [(i, min(i + rows, prefix_end)) for i in range(first, prefix_end, rows)]
+                    if end > position and first < end:
+                        pages.append((position, position + 1))
+                    for page, (start, stop) in enumerate(pages):
+                        target = scratch["offset"] + (buffers * pe + page % buffers) * page_bytes
+                        for kind in range(2):
+                            base = ((layer * 8 + head) * 2 + kind) * context * head_bytes
+                            source = base + start * head_bytes
+                            expected.add((layer, core, pe, source, target, (stop - start) * head_bytes))
+        return expected
+
+    def check_kv_page(self, layer, core, pe, source, target, size, begin, end):
         head_bytes = self.scratch["prepared"]["bytes"] // self.pes
         context = self.kv["bytes"] // (len(self.manifest["layers"]) * 8 * 2 * head_bytes)
         page, timestep = divmod(source // head_bytes, context)
@@ -1106,16 +1142,25 @@ class Communication:
             and timestep + size // head_bytes <= position + 1,
             "Invalid attention KV page",
         )
+        stop = timestep + size // head_bytes
+        if "kv_page_rows" in self.manifest:
+            page = layer, core, pe, source, target, size
+            require(page in self.pending_kv_pages, "Unexpected or repeated attention KV page")
+            self.pending_kv_pages.remove(page)
         if layer > 0:
             publication = layer, core, 2 + kind
-            if timestep + size // head_bytes == position + 1:
+            if stop == position + 1:
                 require(
                     begin >= self.qkv_head_acquires[(*publication, pe)],
                     "Attention read the current KV page before acquiring its append",
                 )
             elif end < self.qkv_head_releases[publication]:
                 self.sync["prefix_kv_pages_before_append"] += 1
-        details: dict[str, object] = {"kv_operand": "V" if kind else "K"}
+        details: dict[str, object] = {"kv_operand": "V" if kind else "K", "kv_tokens": [timestep, stop]}
+        if not kind and layer > 0 and stop <= position:
+            if end <= max(self.qkv_head_releases[layer, core, head] for head in (0, 1)):
+                self.sync["key_pages_before_queries_ready"] += 1
+                details["before_queries_ready"] = True
         if kind and end <= self.softmax_first_acquire.get((layer, core, pe), 0):
             require(timestep + size // head_bytes <= position, "Value prefetch includes the pending KV append")
             self.sync["prefetched_value_pages"] += 1
@@ -1125,9 +1170,9 @@ class Communication:
         return details
 
     def check_head_transfer(self, pending, route, begin, end):
-        layer, group, core, pe, _, source, _, _, size = route
+        layer, group, core, pe, _, source, _, target, size = route
         if group == "KV read":
-            return self.check_kv_page(layer, core, pe, source, size, begin, end)
+            return self.check_kv_page(layer, core, pe, source, target, size, begin, end)
         lifetime = pending.pop(route, None)
         require(lifetime is not None and lifetime[0] <= begin <= end <= lifetime[1], "Invalid QKV head transfer")
         return {}
@@ -1295,7 +1340,13 @@ class Communication:
         logical = self.ffn_logical_source(core, destination)
         count = 2 if self.ffn_coalesced and self.gate[layer][logical] else 1
         low, high = shards[layer, logical][0], shards[layer, logical + count - 1][1]
-        records = (high - low) // 32
+        first, stop = low, high
+        if self.manifest.get("ffn_collector_trim"):
+            cuts = self.manifest["down_column_cuts"][layer]
+            first, stop = collector_ffn_rows(layer, cuts, self.gate[layer], logical, count)
+            if (first, stop) != (low, high):
+                details["collector_rows"] = [first, stop]
+        records = (stop - first) // 32
         payload = size - self.ffn_source_header_bytes - (count - 1) * 6
         require(records * 46 <= payload <= records * 65, "Invalid FFN source size")
         lane = core // (self.deployed_cores // self.pes)
@@ -1336,6 +1387,7 @@ class Communication:
         qkv_transfers = self.head_owned_transfers() if self.head_owned_qkv else {}
         context_paths = self.context_transfer_paths() if self.paired_context or self.output_cuts else {}
         embedding_paths = self.embedding_paths()
+        self.pending_kv_pages = self.kv_page_paths()
         for beg, end, layer, stage, core, pe, src, so, dst, do, n in events(self.run, "transfer"):
             task, name = self.window(beg, end, layer, stage, core, pe)
             require(n > 0 and src != dst and core in (src, dst), "Transfer endpoints or issuer")
@@ -1421,6 +1473,7 @@ class Communication:
             )
 
         require(not embedding_paths, "Missing packed embedding destinations")
+        require(not self.pending_kv_pages, "Missing attention KV read")
         for key, lifetimes in self.mailboxes.items():
             previous_end = 0
             for begin, consumer_end, layer, stage, core in sorted(lifetimes):
@@ -1555,7 +1608,7 @@ class Communication:
         if partner < 0:
             [publication] = [row for row in words[layer, GATE_CARRY_READY, core, 0] if row[5] and row[6]]
             release = publication[0]
-        inputs = defaultdict(list)
+        inputs = defaultdict(dict)
         for lane in range(self.pes):
             records = words.pop((layer, FFN_NORM_READY, core, lane), [])
             if not gate_input_span(partner, self.gate_cut, lane):
@@ -1565,7 +1618,7 @@ class Communication:
                 records, {(core, lane)}, {(core, pe) for pe in range(self.pes)}, (core, lane)
             )
             for start, end, _, pe, task, _, _ in loads:
-                inputs[pe].append(end)
+                inputs[pe][lane] = end
                 self.add(
                     start,
                     core,
@@ -1581,11 +1634,13 @@ class Communication:
             key = layer, core, pe
             start, stop, task, _ = self.windows[layer, 3, core, pe]
             fold, folded = self.gate_folds[key]
-            chunks = sorted(self.gate_chunks.pop(key, []))
+            batches = sorted(self.gate_chunks.pop(key, []))
+            chunks = [(begin, end) for begin, end, _ in batches]
+            observed = inputs[pe]
             require(
                 chunks
-                and start <= min(inputs[pe]) <= chunks[0][0]
-                and max(inputs[pe]) <= chunks[-1][0]
+                and start <= min(observed.values()) <= chunks[0][0]
+                and max(observed.values()) <= chunks[-1][0]
                 and chunks[-1][1] <= fold <= folded <= stop
                 and all(a <= b for a, b in chunks)
                 and all(b <= a for (_, b), (a, _) in zip(chunks, chunks[1:])),
@@ -1601,8 +1656,7 @@ class Communication:
                 "paired_core": other,
                 "input_columns": list(gate_columns(partner, self.gate_cut)),
             }
-            for begin, end in chunks:
-                self.add(begin, core, pe, "Gate/up K blocks", "qwen.stage", args, "X", dur=(end - begin) / 1000)
+            self.record_gate_batches(key, batches, observed, args)
             name = "Fold Gate/up BF16 carry" if partner < 0 else "Prepare Gate/up BF16 carry"
             self.add(fold, core, pe, name, "qwen.stage", args, "X", dur=(folded - fold) / 1000)
             self.sync["gate_up_column_compute_pe_ns"] += elapsed(chunks)
@@ -1610,6 +1664,27 @@ class Communication:
                 overlap = sum(max(0, min(end, release) - begin) for begin, end in chunks)
                 self.sync["gate_up_compute_before_carry_pe_ns"] += overlap
                 self.sync["gate_up_pe_calls_before_carry"] += overlap > 0
+
+    def record_gate_batches(self, actor, batches, observed, args):
+        layer, core, pe = actor
+        first, stop = args["input_columns"]
+        blocks = [(begin, min(begin + GATE_UP_ROUND_STEP, stop)) for begin in range(first, stop, GATE_UP_ROUND_STEP)]
+        expected = (1 << len(blocks)) - 1
+        lane_rows = self.scratch["hidden"]["bytes"] // (2 * self.pes)
+        seen = 0
+        for begin, end, mask in batches:
+            details = args
+            if mask:
+                require((mask & ~expected) == 0 and (mask & seen) == 0, "Unexpected or repeated Gate/up K block")
+                selected = [(a, b) for block, (a, b) in enumerate(blocks) if mask & (1 << block)]
+                for a, b in selected:
+                    lanes = range(a // lane_rows, (b - 1) // lane_rows + 1)
+                    require(all(observed[lane] <= begin for lane in lanes), "Gate/up K block precedes its input")
+                seen |= mask
+                details = {**args, "k_blocks": selected}
+            self.add(begin, core, pe, "Gate/up K blocks", "qwen.stage", details, "X", dur=(end - begin) / 1000)
+        if self.manifest.get("gate_chunk_trace"):
+            require(seen == expected, "Missing Gate/up K blocks")
 
     def record_gate_carry(self, words, layer, source, core):
         sender = self.gate_finishers[layer, source]
@@ -1696,7 +1771,10 @@ class Communication:
                     for core in range(self.deployed_cores)
                     if not self.gate or gate_input_span(self.gate[layer][core], self.gate_cut, lane)
                 }
-                refetches = down_residual_refetches(layer, self.gate[layer], self.gate_cut, lane) if self.gate else {}
+                refetches = {}
+                if self.gate:
+                    owner = self.down_group_cores(layer, self.pes - 1)[lane]
+                    refetches = down_residual_refetches(owner, self.gate[layer], self.gate_cut, lane)
                 reset = root if self.column_groups else (root + 1) % self.deployed_cores
                 writes, reads, latest_begin = self.residual_lane_word(
                     rows, writers, consumers, (reset, lane), ("attention", layer, lane), refetches.keys()
@@ -1937,8 +2015,8 @@ class Communication:
             )
 
     def down_group_cores(self, layer, group):
-        root = self.layer_root(layer)
-        return tuple((root + 2 * (group * self.pes + lane) + 1) % self.deployed_cores for lane in range(self.pes))
+        owners = self.manifest.get("hidden_archive_cores", ()) if self.column_groups else ()
+        return down_group_cores(layer, group, owners[layer] if owners else ())
 
     def ffn_column_ranges(self, words, layer, shards):
         cuts = self.manifest["down_column_cuts"][layer]
@@ -2370,6 +2448,9 @@ class Communication:
                 args = {"layer": layer, "task_id": task, "kv_head": head}
                 if self.paired_context or self.output_cuts:
                     first, last, _, size = self.context_input(layer, core, head, value)
+                    if core == leader and self.manifest.get("raw_local_inputs"):
+                        size = (last - first) * 2
+                        args["encoding"] = "BF16"
                     args.update(
                         payload_bytes=size, input_columns=[first, last], source_core=leader, local=core == leader
                     )
@@ -2406,6 +2487,22 @@ class Communication:
             )
             for _, end, _, pe, *_ in loads:
                 reads[pe][lane] = end
+            if self.manifest.get("raw_local_inputs"):
+                acquired = self.context_acquires.get((layer, core, lane, core))
+                if acquired is not None:
+                    ready, _, _, _, _, _, task, _ = publication
+                    require(acquired <= ready, "Local Context consumed before acquisition")
+                    args = {"layer": layer, "task_id": task, "encoding": "BF16", "lane": lane}
+                    self.add(
+                        acquired,
+                        core,
+                        lane,
+                        "Copy local Context",
+                        "qwen.compute",
+                        args,
+                        "X",
+                        dur=(ready - acquired) / 1000,
+                    )
         return reads
 
     def output_column_sync(self, words, signals, roles):
@@ -2783,6 +2880,13 @@ class Communication:
         if self.has_shared_rms(kind):
             poll, ready = self.scale_waits[kind, source_layer, core, pe]
             require(acquired <= poll <= ready <= begin, "Hidden packet and RMS scale must precede normalization")
+            if (
+                kind == "hidden"
+                and self.manifest.get("raw_local_inputs")
+                and self.manifest["hidden_archive_cores"][source_layer][pe] == core
+            ):
+                args["encoding"] = "BF16"
+                args["source_core"] = core
             self.add(acquired, core, pe, f"Load {label} input", "qwen.compute", args, "X", dur=(poll - acquired) / 1000)
             self.add(ready, core, pe, f"Normalize {label} input", "qwen.compute", args, "X", dur=(begin - ready) / 1000)
         else:

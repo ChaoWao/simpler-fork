@@ -20,6 +20,7 @@ constexpr unsigned LAYERS = 28;
 constexpr unsigned HIDDEN = 2048;
 constexpr unsigned HEAD = 128;
 constexpr unsigned CONTEXT = 512;
+constexpr unsigned KV_PAGE_ROWS = (CONTEXT + PES - 1) / PES;
 constexpr unsigned MAX_FFN = 192;
 constexpr unsigned INTERMEDIATE = 6144;
 constexpr unsigned MAX_VOCAB = 4224;
@@ -99,6 +100,7 @@ constexpr unsigned QKV_ROTARY_PREPARE = QKV_CHUNK_COMPUTE + (1u << QKV_CHUNKS) -
 constexpr unsigned GATE_SLICE_COMPUTE = QKV_ROTARY_PREPARE + 1;
 constexpr unsigned GATE_CARRY_FOLD = GATE_SLICE_COMPUTE + 1;
 constexpr unsigned OUTPUT_CHUNK_COMPUTE = GATE_CARRY_FOLD + 1;
+constexpr unsigned GATE_CHUNK_COMPUTE = OUTPUT_CHUNK_COMPUTE + 3;
 
 // All offsets are bytes relative to the owning Core's local window.
 struct LayerWeights {
@@ -113,6 +115,7 @@ struct Metadata {
     uint32_t down_cuts[LAYERS][PES + 1];
     int8_t gate_partners[LAYERS][CORES];
     uint8_t ffn_collectors[LAYERS][PES];
+    uint8_t down_tail_ranks[LAYERS][PES];
 };
 static_assert(sizeof(Metadata) <= METADATA_BYTES);
 
@@ -125,7 +128,7 @@ struct alignas(64) Scratch {
     BF16 output_input[HIDDEN], output_shard[OUTPUT_ROWS_PER_CORE];
     BF16 ffn[MAX_FFN], ffn_input[INTERMEDIATE];
     float scores[2][CONTEXT], weighted[PES][2][HEAD];
-    BF16 kv_page[PES][2][16][HEAD];
+    BF16 kv_page[PES][KV_PAGE_ROWS][HEAD];
     float logits[MAX_VOCAB];
     struct Candidate {
         float score;

@@ -5,7 +5,7 @@ description: Capture or replay WSE memory access in an offline HTML animation an
 
 # Replay WSE memory access
 
-Use the Qwen workflow to animate Host deployment and measured kernel copies during a full model decode. Use the [instruction-level capture workflow](#capture-scalar-and-tile-accesses) for individual scalar loads and stores, local SRAM accesses, or PTO Tile operands.
+For Qwen3-1.7B on wsesim, render an existing capture first. If a capture is unavailable, record one full decode. Use the [instruction-level workflow](#capture-scalar-and-tile-accesses) when the request calls for individual scalar instructions or PTO Tile operands.
 
 ## Render an existing Qwen capture
 
@@ -21,12 +21,12 @@ python -m "$module.memory_replay" --run "$run" --output "$view" &&
   realpath "$view/memory-replay.html" "$view/$(basename "$run")-communication.json"
 ```
 
-- Open `memory-replay.html` locally. Choose **Host initial state** and press **Play** to follow weights into Local SRAM and the KV prefix into Global. Use **Jump to** to inspect a measured **Gate/up BF16 carry**, **FFN activation shard**, **FFN input gather** or **Down BF16 carry** when present in the capture. Choose **Logits readback** to see the final Core-to-Host copies, including the token ID range on each Core.
-- Attention's `KV read` records identify the K or V operand. V prefetch records indicate whether the transfer began before both query heads finished softmax.
-- Select **Every record** and use **Previous** or **Next** to inspect individual transfers. The dashed border marks the source. The solid border marks the destination. The detail panel shows the issuing Core / PE, operation, half-open byte ranges relative to the source and destination windows when available, and measured payload length. Host uploads show `worker.copy_to()`. A coalesced FFN activation upload shows the logical shard count and activation row range even though it occupies one copy record. Switching to **Deployment and tasks** groups the playback into milestones.
-- Open the companion `*-communication.json` in Perfetto. It aligns copy intervals with the issuing PE's kernel intervals from the same run. Replay steps follow copy completion order. Use the recorded clock range or Perfetto to inspect overlapping accesses.
-- Give the user both absolute paths. The HTML embeds its replay data and can be opened offline. Keep the companion JSON beside it so the link to the swimlane works.
-- Count a Qwen copy as cross-Core when its source and destination are Local SRAM windows on different Cores. Sum recorded payload bytes. Host uploads and Global KV reads and writes have separate categories. The Qwen example records explicit copies and shows calendar synchronization separately. Use the instruction-level workflow for individual scalar and Tile accesses.
+- Open `memory-replay.html` locally. Start at **Host initial state** and press **Play**. Weights move to Core SRAM and the KV prefix moves to Global. Use **Jump to** for a layer, a copy category, or **Logits readback**. Select **Every record** to step through transfers and see the issuing Core / PE, endpoints, offsets and payload bytes. A dashed border marks the source and a solid border marks the destination. **Deployment and tasks** plays milestones.
+- Open `*-communication.json` in Perfetto. Find the issuing PE and the copy category to inspect overlap with computation and synchronization from the same run. Replay steps are ordered by completion. Use the recorded start and end timestamps to resolve overlaps.
+
+Return both absolute paths and keep the files together. The HTML embeds the replay data. Position ranges are half-open and relative to the named memory window. The Host upload and logits readback records mark `worker.copy_to()` and `worker.copy_from()`. PE-private buffers can lack a window offset.
+
+Count a copy as cross-Core when both endpoints are Local SRAM and their Core IDs differ. Sum measured payload bytes, including the actual packed size of carried records. Global KV traffic, Host copies and synchronization have separate categories. This replay draws explicit application copies and calendar synchronization. Some direct local input accesses appear as derived compute intervals in Perfetto. Individual loads and stores require the instruction-level workflow.
 
 ## Capture Qwen decode
 
@@ -57,11 +57,10 @@ view="$run-view"
 {
   [ -s "$reference/manifest.json" ] &&
     [ -s "$reference/$case_name.safetensors" ] &&
-    [ -s "$reference/prefix.safetensors" ];
-} || python -m "$module.reference" generate --checkpoint "$model" \
-  --output "$reference" --threads 16
-
-python -m "$module.run" --model "$model" --reference "$reference" \
+    [ -s "$reference/prefix.safetensors" ] \
+  || python -m "$module.reference" generate --checkpoint "$model" \
+    --output "$reference" --threads 16
+} && python -m "$module.run" --model "$model" --reference "$reference" \
   --case "$case_name" --level 2 --out "$run" &&
   python -m "$module.reference" compare --reference "$reference/$case_name.safetensors" \
     --actual "$run/actual.safetensors" --output "$run/accuracy.json" &&
@@ -69,12 +68,12 @@ python -m "$module.run" --model "$model" --reference "$reference" \
   realpath "$view/memory-replay.html" "$view/$(basename "$run")-communication.json" "$run/accuracy.json"
 ```
 
-Use the full 28-layer submission so the animation follows deployment through token selection. Level 2 includes calendar synchronization in the PE swimlane captured alongside the copies. Check that `accuracy.json` reports `passed: true`. Open the HTML and verify that **Host initial state**, **Layer 0**, **Layer 27** and **Logits readback** are available. Load the companion JSON in Perfetto to inspect the same run. Set `case_name=alternate` to use the second token input.
+Use the full 28-layer submission so the animation follows deployment through token selection. Level 2 includes calendar synchronization in the PE swimlane captured alongside the copies. Check that `accuracy.json` reports `passed: true`. Open the HTML and verify that **Host initial state**, **Layer 0**, **Layer 27** and **Logits readback** are available. Try a measured copy such as **FFN activation shard**. One record can carry multiple logical shards. The detail panel shows the activation rows and shard count. Set `case_name=alternate` to use the second token input.
 
 To compare traffic across captures of the same input, run `python -m "$module.communication_report" --before "$baseline" --after "$run" --output "$view"` with `baseline` set to the older capture directory.
 
 ## Capture scalar and Tile accesses
 
-For a supported workload on Linux AArch64, follow the [DynamoRIO build, capture and report commands](../../../src/wse/docs/sram.md#trace-application-memory-in-wsesim). Launch the workload through `memory_capture --mode all` so it compiles the WSE Tile probes and records Host, local, remote and Global accesses on the same clock as the swimlane. The documented SS and Group example has a 36-byte remote read and a 36-byte remote write for checking the capture.
+For a supported workload on Linux AArch64, follow the [DynamoRIO build, capture and report commands](../../../src/wse/docs/sram.md#trace-application-memory-in-wsesim). Launch the workload through `memory_capture --mode all` and build its kernels with the WSE Tile probes as documented. This records Host, local, remote and Global accesses on the same clock as the swimlane. The documented SS and Group example has a 36-byte remote read and a 36-byte remote write for checking the capture.
 
 Run `memory_report` on that capture. Open `wse_memory_report.html` for the animation and `merged_swimlane.json` in Perfetto. The decoded records are in `memory_accesses.json`.

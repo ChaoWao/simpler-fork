@@ -19,8 +19,11 @@ from safetensors import safe_open
 from .gate_projection import (
     FFN_SPILL_BYTES,
     GATE_COLUMN_SPLIT,
+    PES,
+    attention_tail_cores,
     down_collectors,
-    down_lane_core,
+    down_group_cores,
+    down_tail_cores,
     ffn_widths,
     gate_partners,
     prefer_local_gate_publishers,
@@ -28,6 +31,7 @@ from .gate_projection import (
 from .output_projection import OUTPUT_COLUMN_CUTS, QKV_COLUMN_CUTS, output_compute_ranks
 
 CORES, LAYERS, HIDDEN, HEAD, KV_HEADS, CONTEXT = 36, 28, 2048, 128, 8, 512
+KV_PAGE_ROWS = (CONTEXT + PES - 1) // PES
 VOCAB = 151936
 INTERMEDIATE = 6144
 ARCHIVE_BYTES_PER_BLOCK = 49
@@ -72,6 +76,7 @@ class Metadata(ct.Structure):
         ("down_cuts", (ct.c_uint32 * 5) * LAYERS),
         ("gate_partners", (ct.c_int8 * CORES) * LAYERS),
         ("ffn_collectors", (ct.c_uint8 * 4) * LAYERS),
+        ("down_tail_ranks", (ct.c_uint8 * 4) * LAYERS),
     ]
 
 
@@ -95,7 +100,7 @@ class Scratch(ct.Structure):
         ]
         + [(name, ct.c_float * count) for name, count in (("scores", 2 * CONTEXT), ("weighted", 4 * 2 * HEAD))]
         + [
-            ("kv_page", ct.c_uint16 * (4 * 2 * 16 * HEAD)),
+            ("kv_page", ct.c_uint16 * (PES * KV_PAGE_ROWS * HEAD)),
             ("logits", ct.c_float * 4224),
             ("candidate", ct.c_uint64 * 4),
             ("best", ct.c_uint64),
@@ -133,7 +138,7 @@ def root_core(layer):
 
 def hidden_archive_core(layer, lane, column_groups=False):
     if column_groups:
-        return down_lane_core(layer, lane)
+        return down_tail_cores(layer, LAYERS - 1)[lane]
     return (root_core(layer) + lane * (QKV_CORES // 4) + HIDDEN_ARCHIVE_RANK) % CORES
 
 
@@ -231,13 +236,18 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initi
         meta.down_cuts[layer][:] = down_column_cuts(layer)
         weights.ffn_width = widths[core]
         start = sum(widths[:core])
-        partners = gate_partners(layer) if head_owned_qkv else [0] * CORES
+        layer_root = root_core(layer)
+        down_tail = (
+            down_tail_cores(layer, LAYERS - 1, initial_layer) if head_owned_qkv else down_group_cores(layer, PES - 1)
+        )
+        meta.down_tail_ranks[layer][:] = [(owner - layer_root) % CORES for owner in down_tail]
+        partners = [0] * CORES
         if head_owned_qkv:
-            layer_root = root_core(layer)
-            tail = output_compute_ranks(layer > initial_layer)[-4:]
-            prefer_local_gate_publishers(layer, partners, ((layer_root + rank) % CORES for rank in tail))
+            attention_tail = attention_tail_cores(layer, initial_layer)
+            partners = gate_partners(layer, down_tail, attention_tail)
+            prefer_local_gate_publishers(layer, partners, attention_tail, down_tail)
         meta.gate_partners[layer][:] = partners
-        meta.ffn_collectors[layer][:] = down_collectors(layer, partners)
+        meta.ffn_collectors[layer][:] = down_collectors(layer, partners, down_tail)
         partner = partners[core]
         stop = start + widths[core]
         columns = None
@@ -248,7 +258,8 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initi
             columns = (0, GATE_COLUMN_SPLIT) if partner > 0 else (GATE_COLUMN_SPLIT, HIDDEN)
         for name in ("gate", "up"):
             put(weights, name, prefix + f"mlp.{name}_proj.weight", 0, start, stop, columns)
-        if role < QKV_CORES and role % OUTPUT_RANK_STRIDE == 1:
+        down_owners = {owner for group in range(PES) for owner in down_group_cores(layer, group, down_tail)}
+        if core in down_owners:
             index = role // OUTPUT_RANK_STRIDE
             if head_owned_qkv:
                 group, lane = divmod(index, 4)

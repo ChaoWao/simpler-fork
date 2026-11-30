@@ -32,10 +32,16 @@ def transfer_semantic(args):
         semantic.append([args["encoding"], args["raw_bytes"]])
     if "kv_operand" in args:
         semantic.append(
-            [args["kv_operand"], args.get("prefetched", False), args.get("started_before_softmax_ready", False)]
+            [
+                args["kv_operand"],
+                args.get("prefetched", False),
+                args.get("started_before_softmax_ready", False),
+                args.get("kv_tokens"),
+                args.get("before_queries_ready", False),
+            ]
         )
     if "logical_shards" in args:
-        semantic.append([args["logical_shards"], args["activation_rows"]])
+        semantic.append([args["logical_shards"], args["activation_rows"], args.get("collector_rows")])
     if args.get("direct_ffn_spill"):
         semantic.append("producer")
     return semantic

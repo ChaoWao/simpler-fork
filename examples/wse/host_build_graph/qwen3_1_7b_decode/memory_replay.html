@@ -185,8 +185,12 @@ for (const label of focus) {
   const entry = [...first].find(([key]) => key.endsWith(':' + label));
   if (entry) jump.add(new Option(label, entry[1]));
 }
+const firstEarlyKey = rows.findIndex(row => categories[row[3]] === 'KV read' && row[12]?.[2]?.[4]);
+if (firstEarlyKey >= 0) jump.add(new Option('K prefix prefetch', firstEarlyKey + 1));
 const firstProducerSlice = rows.findIndex(row => categories[row[3]] === 'FFN input gather' && row[12]?.[2] === 'producer');
 if (firstProducerSlice >= 0) jump.add(new Option('FFN producer slice', firstProducerSlice + 1));
+const firstTrimmedUpload = rows.findIndex(row => categories[row[3]] === 'FFN activation shard' && row[12]?.[2]?.[2]);
+if (firstTrimmedUpload >= 0) jump.add(new Option('Trimmed FFN upload', firstTrimmedUpload + 1));
 for (const [layer, position] of [...firstLayer].sort(([a], [b]) => a - b)) {
   jump.add(new Option('Layer ' + layer, position));
 }
@@ -258,8 +262,10 @@ function rowDetails(record) {
     result.push(['Encoding', encoding], ['Unpacked vector', format.format(raw) + ' B']);
   }
   if (categories[type] === 'KV read' && semantic?.[2]) {
-    const [operand, prefetched, early] = semantic[2];
+    const [operand, prefetched, early, tokens, beforeQueries] = semantic[2];
     result.push(['KV operand', operand]);
+    if (tokens) result.push(['Token positions', '[' + tokens[0] + ', ' + tokens[1] + ')']);
+    if (beforeQueries) result.push(['Prefetch', 'Read before both queries were ready']);
     if (prefetched) result.push(['Prefetch', early ? 'Started before softmax was ready' : 'Before softmax acquire']);
   }
   if (categories[type] === 'Gate/up BF16 carry') {
@@ -268,8 +274,9 @@ function rowDetails(record) {
     if (fragments.length) result.push(['Bytes by PE', fragments.map(format.format).join(' / ') + ' B']);
   }
   if (categories[type] === 'FFN activation shard' && semantic?.[2]) {
-    const [count, [first, stop]] = semantic[2];
+    const [count, [first, stop], collectorRows] = semantic[2];
     result.push(['Logical shards', count], ['Activation rows', '[' + first + ', ' + stop + ')']);
+    if (collectorRows) result.push(['Rows sent to collector', '[' + collectorRows[0] + ', ' + collectorRows[1] + ')']);
   }
   if (categories[type] === 'FFN input gather' && semantic?.[2] === 'producer') {
     result.push(['Route', 'Gate/up producer → Down']);
