@@ -1,0 +1,356 @@
+# Copyright (c) PyPTO Contributors.
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+# -----------------------------------------------------------------------------------------------------------
+"""Run Qwen3-1.7B decode on 36 physical wsesim Cores and export the computed tensors."""
+
+import argparse
+import ctypes as ct
+import hashlib
+import json
+import os
+import struct
+import time
+from pathlib import Path
+
+import torch
+from safetensors import safe_open
+from safetensors.torch import load_file, save_file
+from simpler.task_interface import ArgDirection as D
+from simpler.task_interface import CallConfig, ChipCallable, CoreCallable, TaskArgs
+from simpler.worker import Worker
+
+from simpler_setup.kernel_compiler import KernelCompiler
+
+from .deployment import (
+    CONTEXT,
+    CORES,
+    HEAD,
+    HIDDEN,
+    KV_BYTES,
+    KV_HEADS,
+    LAYERS,
+    PHASES,
+    SCRATCH_BYTES,
+    SCRATCH_OFFSET,
+    VOCAB,
+    Scratch,
+    root_core,
+    upload_weights,
+)
+
+SYNC_BYTES = LAYERS * 11 * CORES * 4 * 4
+KERNELS = Path(__file__).resolve().parent / "kernels"
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, separators=(",", ":")) + "\n")
+
+
+def build(output=None):
+    compiler = KernelCompiler("wsesim")
+    includes = compiler.get_orchestration_include_dirs("host_build_graph")
+    image = compiler.compile_incore(str(KERNELS / "compute.cpp"), core_type="", extra_include_dirs=includes)
+    core = CoreCallable.build(signature=[D.IN] * 7, binary=image)
+    orch = compiler.compile_orchestration("host_build_graph", str(KERNELS / "orchestration.cpp"))
+    if output is not None:
+        write_json(
+            output / "images.json",
+            {
+                "kernel_sha256": hashlib.sha256(image).hexdigest(),
+                "orchestration_sha256": hashlib.sha256(orch).hexdigest(),
+                "sources": {
+                    p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(KERNELS.iterdir()) if p.is_file()
+                },
+            },
+        )
+    return ChipCallable.build(
+        signature=[D.IN] * (7 + CORES),
+        func_name="aicpu_orchestration_entry",
+        binary=orch,
+        children=[(0, core)],
+    )
+
+
+def copy_at(worker, address, dtype, count):
+    data = torch.empty(count, dtype=dtype)
+    worker.copy_from(data, address)
+    return data
+
+
+def scratch_data(worker, address, name, dtype, count):
+    return copy_at(worker, address + SCRATCH_OFFSET + getattr(Scratch, name).offset, dtype, count)
+
+
+def kv_offset(layer, group, kind, position):
+    return ((((layer * KV_HEADS + group) * 2 + kind) * CONTEXT + position) * HEAD) * 2
+
+
+def stage_range(layer):
+    return (0 if layer == 0 else 1, len(PHASES) if layer == LAYERS - 1 else PHASES.index("REDUCE_DOWN") + 1)
+
+
+def plan_calendar(layers, stages=None):
+    plan = []
+    for layer in layers:
+        begin, end = stage_range(layer)
+        if stages:
+            first, stop = map(int, stages.split(":"))
+            if len(layers) != 1 or not begin <= first < stop <= end:
+                raise ValueError("stage interval outside this layer's calendar")
+            begin, end = first, stop
+        for stage in range(begin, end):
+            name = PHASES[stage]
+            task = {"layer": layer, "stage": stage, "name": name}
+            if name in ("QKV", "ATTENTION"):
+                for head in range(KV_HEADS):
+                    plan.append({"task_id": len(plan), **task, "kv_head": head})
+            else:
+                plan.append({"task_id": len(plan), **task})
+    return plan
+
+
+def restore_layer(worker, windows, global_mem, first, state, previous_hidden, token, position):
+    layer, stage = first["layer"], first["stage"]
+    if state is not None:
+        if state["resume"].tolist() != [layer, stage, token, position] or state["scratch"].shape != (
+            CORES,
+            SCRATCH_BYTES,
+        ):
+            raise ValueError("snapshot does not precede this layer, stage, token or scratch layout")
+        for core, window in enumerate(windows):
+            worker.copy_to(window + SCRATCH_OFFSET, state["scratch"][core])
+        for group in range(KV_HEADS):
+            for kind in range(2):
+                worker.copy_to(global_mem + kv_offset(layer, group, kind, position), state["append"][group, kind])
+    elif stage != stage_range(layer)[0]:
+        raise ValueError("a mid-layer start requires the preceding --state")
+    elif previous_hidden is not None:
+        for window in windows:
+            worker.copy_to(window + SCRATCH_OFFSET + Scratch.hidden.offset, previous_hidden)
+
+
+def launch_calendar(worker, handle, windows, global_mem, plan, token_at_position, level, target):
+    token, position = token_at_position
+    first, last = plan[0], plan[-1]
+    args = TaskArgs()
+    for scalar in [
+        global_mem.base,
+        first["layer"],
+        last["layer"] + 1,
+        token,
+        position,
+        first["stage"],
+        last["stage"] + 1,
+        *(w.base for w in windows),
+    ]:
+        args.add_scalar(scalar)
+    write_json(target / "phase_names.json", plan)
+    config = CallConfig()
+    config.output_prefix = str(target)
+    config.enable_chip_swimlane = level
+    begin = time.monotonic_ns()
+    worker.run(handle, args, config)
+    write_json(target / "host_time.json", {"begin_ns": begin, "end_ns": time.monotonic_ns()})
+
+
+def collect_logits(worker, root, windows, meta):
+    norm = scratch_data(worker, root, "normalized", torch.bfloat16, HIDDEN).float()
+    logits = torch.cat(
+        [scratch_data(worker, w, "logits", torch.float32, m.vocab_count) for w, m in zip(windows, meta, strict=True)]
+    )
+    if logits.numel() != VOCAB:
+        raise ValueError("vocabulary partition does not cover the output")
+    score, greedy = struct.unpack("=fi", bytes(scratch_data(worker, root, "best", torch.uint8, 8).tolist()))
+    if greedy != logits.argmax().item() or score != logits[greedy].item():
+        raise ValueError(f"device greedy result {greedy} disagrees with the computed vocabulary")
+    return norm, logits, greedy
+
+
+def collect_ffn_tiles(worker, windows, metadata, plan, out):
+    layers = [row["layer"] for row in plan if row["name"] == "FFN"]
+    if not layers:
+        return
+    per_core = []
+    for core, (window, weights) in enumerate(zip(windows, metadata, strict=True)):
+        counts = scratch_data(worker, window, "ffn_tiles", torch.int32, LAYERS * 4).reshape(LAYERS, 4)[layers]
+        for layer, row in zip(layers, counts.tolist(), strict=True):
+            blocks = weights.layers[layer].ffn_width // 32
+            expected = [sum((block + core + layer) % 4 == pe for block in range(blocks)) for pe in range(4)]
+            if row != expected:
+                raise ValueError(f"Core {core}, layer {layer}: inconsistent measured FFN tile distribution {row}")
+        per_core.append({"core_id": core, "tiles": counts.tolist()})
+    write_json(
+        out / "ffn_tiles.json", {"rows_per_tile": 32, "layer_ids": layers, "pe_ids": list(range(4)), "cores": per_core}
+    )
+
+
+def read_inputs(options):
+    # Full decode reads only the prompt token and position from the decode fixture.
+    with safe_open(str(options.reference / f"{options.case}.safetensors"), framework="pt") as fixture:
+        token_tensor = fixture.get_tensor("token_id")
+        position_tensor = fixture.get_tensor("position")
+        previous_hidden = (
+            fixture.get_slice("hidden_states")[options.layer - 1].to(torch.bfloat16)
+            if options.layer is not None and options.layer > 0 and not options.state
+            else None
+        )
+    prefix = load_file(str(options.reference / "prefix.safetensors"))
+    token, position = int(token_tensor.item()), int(position_tensor.item())
+    if position != CONTEXT - 1:
+        raise ValueError("expected 511 historical KV positions")
+    return token_tensor, position_tensor, token, position, previous_hidden, prefix
+
+
+def run(options):
+    torch.set_num_threads(1)
+    out = options.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    # DynamoRIO opens its raw data file before starting the application.
+    existing = [p for p in out.rglob("*") if p.is_file() and p.name != "memory_access_records.jsonl"]
+    if existing:
+        raise ValueError(f"choose a new output directory: {existing[0]} already exists")
+    transfers = out / "transfers"
+    transfers.mkdir()
+    os.environ["QWEN_TRACE_DIR"] = str(transfers)
+    token_tensor, position_tensor, token, position, previous_hidden, prefix = read_inputs(options)
+    layers = list(range(LAYERS)) if options.layer is None else [options.layer]
+    if options.stages is not None and options.layer is None:
+        raise ValueError("--stages requires --layer")
+    binary = build(out)
+    worker = Worker(level=2, runtime="host_build_graph", platform="wsesim", device_id=options.device)
+    worker.init()
+    try:
+        windows = [worker.get_base_addr(coreid=c) for c in range(CORES)]
+        global_mem = worker.get_base_addr(memory="global")
+        if global_mem.nbytes < KV_BYTES:
+            raise ValueError(f"Global KV cache requires {KV_BYTES} bytes")
+        meta, layout = upload_weights(worker, windows, options.model, layers[0])
+        geometry = {
+            "cores": layout,
+            "scratch_offset": SCRATCH_OFFSET,
+            "scratch": [
+                {"name": name, "offset": SCRATCH_OFFSET + getattr(Scratch, name).offset, "bytes": ct.sizeof(dtype)}
+                for name, dtype in Scratch._fields_
+            ],
+            "global_kv": {"offset": 0, "bytes": KV_BYTES, "axes": ["layer", "head", "key_or_value", "time", "dim"]},
+            "sync": {"offset": 0, "bytes": SYNC_BYTES},
+        }
+        cache = torch.zeros((LAYERS, KV_HEADS, 2, CONTEXT, HEAD), dtype=torch.bfloat16)
+        for kind, name in enumerate(("key", "value")):
+            cache[:, :, kind, :position] = prefix[name].permute(0, 2, 1, 3)
+        kv_start = time.monotonic_ns()
+        worker.copy_to(global_mem, cache)
+        geometry["global_kv"].update(
+            base=global_mem.base,
+            window_bytes=global_mem.nbytes,
+            host_copy={"offset": 0, "bytes": cache.nbytes, "begin_ns": kv_start, "end_ns": time.monotonic_ns()},
+        )
+        write_json(out / "layout.json", geometry)
+        handle = worker.register(binary)
+        state = load_file(str(options.state)) if options.state else None
+        hidden_rows, keys, values = [], [], []
+        norm, logits, greedy = None, None, None
+        plan = plan_calendar(layers, options.stages)
+        restore_layer(worker, windows, global_mem, plan[0], state, previous_hidden, token, position)
+        launch_calendar(worker, handle, windows, global_mem, plan, (token, position), options.level, out)
+        collect_ffn_tiles(worker, windows, meta, plan, out)
+        trace = json.loads((out / "wse_sram.json").read_text())
+        for item, static in zip(layout, trace["cores"][:CORES], strict=True):
+            item["capacity"] = static["capacity"]
+            item["reserve"] = static["reserve"]
+        write_json(out / "layout.json", geometry)
+        stop = plan[-1]["stage"] + 1
+        for layer in layers:
+            root = windows[root_core(layer)]
+            if len(layers) == 1 and stop <= PHASES.index("REDUCE_DOWN"):
+                hidden = scratch_data(worker, root, "hidden", torch.bfloat16, HIDDEN)
+            else:
+                address = root + SCRATCH_OFFSET + Scratch.layer_hidden.offset + layer * HIDDEN * 2
+                hidden = copy_at(worker, address, torch.bfloat16, HIDDEN)
+            hidden_rows.append(hidden.float())
+            append = torch.stack(
+                [
+                    torch.stack(
+                        [
+                            copy_at(worker, global_mem + kv_offset(layer, h, k, position), torch.bfloat16, HEAD)
+                            for k in range(2)
+                        ]
+                    )
+                    for h in range(KV_HEADS)
+                ]
+            )
+            keys.append(append[:, 0].contiguous())
+            values.append(append[:, 1].contiguous())
+            if options.save_state:
+                scratch = torch.stack(
+                    [copy_at(worker, w + SCRATCH_OFFSET, torch.uint8, SCRATCH_BYTES) for w in windows]
+                )
+                save_file(
+                    {
+                        "scratch": scratch,
+                        "append": append,
+                        "resume": torch.tensor([layer, stop, token, position]),
+                    },
+                    str(options.save_state),
+                )
+            if layer == LAYERS - 1 and stop == len(PHASES):
+                norm, logits, greedy = collect_logits(worker, root, windows, meta)
+
+        actual = {
+            "layer_ids": torch.tensor(layers),
+            "token_id": token_tensor,
+            "position": position_tensor,
+            "hidden_states": torch.stack(hidden_rows),
+            "key_append": torch.stack(keys),
+            "value_append": torch.stack(values),
+        }
+        if logits is not None:
+            actual.update(final_norm=norm, logits=logits, greedy_token=torch.tensor([greedy]))
+        save_file(actual, str(out / "actual.safetensors"))
+        write_json(
+            out / "manifest.json",
+            {
+                "model": "Qwen3-1.7B",
+                "mode": options.mode,
+                "attention_output": "row_sharded",
+                "case": options.case,
+                "token_id": token,
+                "position": position,
+                "layers": layers,
+                "stages": options.stages,
+                "layer_input": "device"
+                if options.layer is None
+                else ("snapshot" if state else "reference" if layer else "embedding"),
+                "greedy": greedy,
+            },
+        )
+    finally:
+        worker.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--reference", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--mode", choices=("compact",), default="compact")
+    parser.add_argument("--case", choices=("primary", "alternate"), default="primary")
+    parser.add_argument("--layer", type=int, choices=range(LAYERS))
+    parser.add_argument("--stages", help="half-open stage interval FIRST:STOP, with --layer")
+    parser.add_argument("--state", type=Path, help="resume an explicitly saved single-layer scratch image")
+    parser.add_argument("--save-state", type=Path, help="write a snapshot after the last requested stage")
+    parser.add_argument("--device", default=0, type=int)
+    parser.add_argument("--level", default=1, type=int, choices=(0, 1, 2, 3, 4))
+    options = parser.parse_args()
+    if (options.save_state or options.state) and options.layer is None:
+        parser.error("snapshots require --layer")
+    run(options)
+
+
+if __name__ == "__main__":
+    main()

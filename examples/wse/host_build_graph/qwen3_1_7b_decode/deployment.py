@@ -1,0 +1,208 @@
+# Copyright (c) PyPTO Contributors.
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+# -----------------------------------------------------------------------------------------------------------
+"""Static TP36 placement and checkpoint upload for the Qwen3-1.7B decode kernel."""
+
+import ctypes as ct
+import json
+import time
+from contextlib import ExitStack
+
+import torch
+from safetensors import safe_open
+
+CORES, LAYERS, HIDDEN, HEAD, KV_HEADS, CONTEXT = 36, 28, 2048, 128, 8, 512
+VOCAB = 151936
+METADATA_BYTES = 8192
+SCRATCH_OFFSET = 96 << 20
+PHASES = (
+    "EMBED",
+    "QKV",
+    "ATTENTION",
+    "O_PROJECT",
+    "DISTRIBUTE_O",
+    "FFN",
+    "DOWN_PROJECT",
+    "REDUCE_DOWN",
+    "VOCAB",
+    "LOCAL_BEST",
+    "GREEDY",
+)
+KV_BYTES = LAYERS * KV_HEADS * 2 * CONTEXT * HEAD * 2
+QKV_CORES, OUTPUT_ROWS_PER_CORE = 32, 128
+OUTPUT_RANK_STRIDE = QKV_CORES // (HIDDEN // OUTPUT_ROWS_PER_CORE)
+
+
+class LayerWeights(ct.Structure):
+    _fields_ = [
+        (name, ct.c_uint64)
+        for name in "pre_norm post_norm q0 q1 k v output q_norm k_norm gate up down ffn_width".split()
+    ]
+
+
+class Metadata(ct.Structure):
+    _fields_ = [
+        ("local_base", ct.c_uint64 * CORES),
+        ("vocab_offset", ct.c_uint64),
+        ("vocab_first", ct.c_uint64),
+        ("vocab_count", ct.c_uint64),
+        ("final_norm", ct.c_uint64),
+        ("layers", LayerWeights * LAYERS),
+        ("initial_layer", ct.c_uint64),
+    ]
+
+
+class Scratch(ct.Structure):
+    _fields_ = (
+        [
+            (name, ct.c_uint16 * count)
+            for name, count in (
+                ("hidden", HIDDEN),
+                ("normalized", HIDDEN),
+                ("after_attention", HIDDEN),
+                ("qkv_fragment", 128),
+                ("gathered", 4 * HEAD),
+                ("prepared", 4 * HEAD),
+                ("context", 2 * HEAD),
+                ("output_input", HIDDEN),
+                ("output_shard", OUTPUT_ROWS_PER_CORE),
+                ("ffn", 192),
+            )
+        ]
+        + [
+            (name, ct.c_float * count)
+            for name, count in (("projection", HIDDEN), ("scores", 2 * CONTEXT), ("weighted", 4 * 2 * HEAD))
+        ]
+        + [
+            ("kv_page", ct.c_uint16 * (4 * 2 * 16 * HEAD)),
+            ("logits", ct.c_float * 4224),
+            ("candidate", ct.c_uint64 * 4),
+            ("best", ct.c_uint64),
+            ("rms_partial", ct.c_float * 4),
+            ("gemv_alignment", ct.c_uint8 * 8),
+            ("gemv_store", ct.c_float * 128),
+            ("packed_projection", ct.c_uint8 * (2 * 4 * 2064)),
+            ("ffn_tiles", ct.c_uint32 * (LAYERS * 4)),
+            ("second_projection", ct.c_float * 2048),
+            ("panel", ct.c_uint8 * (4 * 2 * 12288)),
+            ("hidden_packet", ct.c_uint8 * (4 * 16 * 65)),
+            ("layer_hidden", ct.c_uint16 * (LAYERS * HIDDEN)),
+            ("reduction_inbox", ct.c_uint8 * (52 * 4 * 2064)),
+        ]
+    )
+
+
+SCRATCH_BYTES = (ct.sizeof(Scratch) + 63) // 64 * 64
+
+
+def root_core(layer):
+    return (4 * layer + layer % 4) % CORES
+
+
+def core_layout(core, checkpoint, sources, bases):
+    meta = Metadata()
+    meta.local_base[:] = bases
+    cursor = METADATA_BYTES
+    shards = []
+
+    def put(target, field, name, axis=None, low=0, high=0):
+        nonlocal cursor
+        source = sources[checkpoint[name]].get_slice(name)
+        shape = source.get_shape()
+        if source.get_dtype() != "BF16":
+            raise ValueError(f"{name} requires BF16 weights")
+        if axis is not None:
+            if not 0 <= low < high <= shape[axis]:
+                raise ValueError(f"invalid partition of {name}")
+            shape[axis] = high - low
+        size = 2
+        for dim in shape:
+            size *= dim
+        cursor = (cursor + 63) // 64 * 64
+        setattr(target, field, cursor)
+        shards.append(dict(name=name, axis=axis, low=low, high=high, offset=cursor, bytes=size))
+        cursor += size
+
+    for layer in range(LAYERS):
+        weights = meta.layers[layer]
+        prefix = f"model.layers.{layer}."
+        put(weights, "pre_norm", prefix + "input_layernorm.weight")
+        put(weights, "post_norm", prefix + "post_attention_layernorm.weight")
+        role = (core - root_core(layer)) % CORES
+        if role < QKV_CORES:
+            head, lane = divmod(role, 4)
+            for n in range(2):
+                start = HEAD * (2 * head + n) + 32 * lane
+                put(weights, f"q{n}", prefix + "self_attn.q_proj.weight", 0, start, start + 32)
+            if role % OUTPUT_RANK_STRIDE == 0:
+                start = role // OUTPUT_RANK_STRIDE * OUTPUT_ROWS_PER_CORE
+                put(weights, "output", prefix + "self_attn.o_proj.weight", 0, start, start + OUTPUT_ROWS_PER_CORE)
+            start = HEAD * head + 32 * lane
+            for name in ("k", "v"):
+                put(weights, name, prefix + f"self_attn.{name}_proj.weight", 0, start, start + 32)
+            if lane == 0:
+                for name in ("q_norm", "k_norm"):
+                    put(weights, name, prefix + f"self_attn.{name}.weight")
+        widths = [192 if (c - 12 * layer) % CORES < 12 else 160 for c in range(CORES)]
+        weights.ffn_width = widths[core]
+        start = sum(widths[:core])
+        for name, axis in (("gate", 0), ("up", 0), ("down", 1)):
+            put(weights, name, prefix + f"mlp.{name}_proj.weight", axis, start, start + widths[core])
+    put(meta, "final_norm", "model.norm.weight")
+    meta.vocab_first = VOCAB // 32 * core // CORES * 32
+    end = VOCAB // 32 * (core + 1) // CORES * 32
+    meta.vocab_count = end - meta.vocab_first
+    put(meta, "vocab_offset", "model.embed_tokens.weight", 0, meta.vocab_first, end)
+    if cursor > SCRATCH_OFFSET:
+        raise ValueError(f"Core {core}: weights end at {cursor}, scratch begins at {SCRATCH_OFFSET}")
+    return meta, shards, cursor
+
+
+def upload_weights(worker, windows, model, initial_layer=0):
+    if ct.sizeof(Metadata) > METADATA_BYTES:
+        raise ValueError("Qwen weight index exceeds its SRAM reservation")
+    checkpoint = json.loads((model / "model.safetensors.index.json").read_text())["weight_map"]
+    bases = [window.base for window in windows]
+    layout, metadata = [], []
+    with ExitStack() as stack:
+        sources = {
+            name: stack.enter_context(safe_open(str(model / name), framework="pt")) for name in set(checkpoint.values())
+        }
+        for core, window in enumerate(windows):
+            local, shards, end = core_layout(core, checkpoint, sources, bases)
+            if SCRATCH_OFFSET + SCRATCH_BYTES > window.nbytes:
+                raise ValueError(f"scratch exceeds Core {core} application capacity")
+            # Pack column shards into independent row-major matrices before one Host copy per core.
+            local.initial_layer = initial_layer
+            image = torch.zeros(end, dtype=torch.uint8)
+            image[: ct.sizeof(local)] = torch.frombuffer(bytearray(local), dtype=torch.uint8)
+            for shard in shards:
+                data = sources[checkpoint[shard["name"]]].get_slice(shard["name"])
+                axis, lo, hi = shard["axis"], shard["low"], shard["high"]
+                t = data[:] if axis is None else (data[lo:hi] if axis == 0 else data[:, lo:hi])
+                image.narrow(0, shard["offset"], shard["bytes"]).copy_(t.contiguous().view(torch.uint8).flatten())
+            started = time.monotonic_ns()
+            worker.copy_to(window, image)
+            finished = time.monotonic_ns()
+            layout.append(
+                {
+                    "core_id": core,
+                    "application_bytes": window.nbytes,
+                    "weight_end": end,
+                    "metadata_bytes": ct.sizeof(local),
+                    "weights": shards,
+                    "base": window.base,
+                    "weight_bytes": sum(shard["bytes"] for shard in shards),
+                    "weight_shards": len(shards),
+                    "host_copy": {"offset": 0, "bytes": end, "begin_ns": started, "end_ns": finished},
+                    "scratch_offset": SCRATCH_OFFSET,
+                    "scratch_bytes": SCRATCH_BYTES,
+                }
+            )
+            metadata.append(local)
+    return metadata, layout

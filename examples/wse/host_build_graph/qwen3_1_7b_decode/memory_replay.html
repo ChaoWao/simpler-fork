@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qwen3-1.7B memory replay</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #f4f6f4; color: #172c29; font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 1120px; margin: auto; padding: 24px 20px; }
+h1 { font-size: 32px; margin: 0; }
+h2 { font-size: 21px; margin: 0; }
+p { margin: 6px 0 14px; }
+small, .muted { color: #536762; }
+a { color: #1a6755; }
+.panel { background: white; border: 1px solid #d6dfda; border-radius: 8px; margin: 12px 0; padding: 14px; }
+.controls, .legend, .banks { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+button, select { font: inherit; color: inherit; background: white; border: 1px solid #b7c9c1; border-radius: 5px; padding: 5px 10px; }
+button:enabled, select { cursor: pointer; }
+button:disabled { opacity: .45; }
+#play { color: white; background: #194f46; }
+#slider { width: 100%; margin: 8px 0; accent-color: #236959; }
+.legend { margin-bottom: 12px; }
+.legend span::before { content: ''; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; background: var(--color); }
+#board { position: relative; }
+.banks > div { flex: 1; min-width: 120px; padding: 6px; border-radius: 5px; background: #eef3f0; }
+#cores { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; margin: 12px 0; }
+.core { background: #eef3f0; border-radius: 5px; padding: 4px 6px; font-size: 13px; }
+.core.idle { color: #536762; background: #f4f4f4; }
+.bar { height: 4px; margin-top: 3px; background: #d6dfda; }
+.bar i { display: block; height: 100%; background: #9c701e; }
+.source { outline: 2px dashed #566c66; }
+.destination { box-shadow: inset 0 0 0 3px var(--active); }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+dl { display: grid; grid-template-columns: 98px 1fr; gap: 4px 8px; margin: 8px 0; }
+dt { color: #536762; }
+dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+@media (max-width: 680px) { #cores { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Qwen3-1.7B memory replay</h1>
+  <p id="topology" class="muted"></p>
+  <section class="panel" aria-label="Playback">
+    <div class="controls">
+      <button id="play">Play</button><button id="previous">Previous</button><button id="next">Next</button>
+      <label>Jump to <select id="jump"><option value="">Choose an event</option></select></label>
+      <label>Playback step <select id="pace"><option value="phase">Deployment and tasks</option><option value="event">Every record</option></select></label>
+    </div>
+    <input id="slider" type="range" min="0" value="0" aria-label="Record index">
+    <div id="position" class="muted"></div>
+  </section>
+  <section class="panel" aria-label="Memory windows">
+    <div class="legend">
+      <span style="--color:#9c701e">Weights</span>
+      <span style="--color:#5e63b6">KV cache</span>
+      <span style="--color:#128773">Activations and temporaries</span>
+      <span style="--color:#ae4682">Control and synchronization</span>
+    </div>
+    <div id="board">
+      <div class="banks">
+        <div id="memory-2"><b>Host</b><div>Weight shards, KV prefix, metadata</div></div>
+        <div id="memory-1"><b>Global</b><div id="global"></div></div>
+        <div id="memory-3"><b>Shared sync SRAM</b><div>Calendar words</div></div>
+      </div>
+      <div id="cores"></div>
+      <canvas id="overlay"></canvas>
+    </div>
+    <small>The bar shows deployed weights as a share of Local SRAM. The dashed border marks the source and the solid border marks the destination.</small>
+  </section>
+  <section class="panel" aria-label="Current record">
+    <h2 id="event-title"></h2>
+    <p id="description"></p>
+    <dl id="details"></dl>
+  </section>
+  <p class="muted">Host deployment comes from layout records. Runtime transfers are completed software copies, ordered by end time. A task starts at its first PE entry. Calendar events show the observed endpoints of each dependency. Playback advances by step. The details preserve the original clock, including overlapping copies.</p>
+  <a href="__TRACE_URL__">Open the companion JSON in Perfetto</a>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const {rows, categories, plan, cores} = JSON.parse(document.getElementById('data').textContent);
+const byId = id => document.getElementById(id);
+const HOST = -2, GLOBAL = -1, SYNC = -3;
+const colors = {weights: '#9c701e', kv: '#5e63b6', activation: '#128773', control: '#ae4682'};
+const labels = {[-3]: 'Shared sync SRAM', [-2]: 'Host', [-1]: 'Global'};
+const name = endpoint => labels[endpoint] ?? 'Core ' + endpoint;
+const node = endpoint => byId('memory' + (endpoint < 0 ? endpoint : '-' + (endpoint + 4)));
+const format = new Intl.NumberFormat('en-US');
+const hex = offset => '0x' + offset.toString(16);
+const descriptions = {
+  'Context gather': 'The output projection PE reads one head group’s BF16 context from the attention core.',
+  'Attention output shard': 'The output projection PE writes completed residual rows to the distribution core.',
+  'QKV gather': 'The attention PE reads Q/K/V fragments into its Local SRAM.',
+  'Down reduction': 'The down projection PE writes its encoded partial sum to the assigned inbox.',
+  'Attention residual broadcast': 'The distribution core delivers the assembled residual to FFN consumers.',
+  'completion': 'The runtime publishes the completed producer task in calendar SRAM.',
+  'predecessor': 'The consumer PE observes the producer’s completion word.',
+};
+const focus = ['QKV gather', 'Context gather', 'Attention output shard', 'Attention residual broadcast', 'Down reduction'];
+const groups = new Set([...focus, 'Embedding broadcast', 'KV read', 'KV append', 'Hidden broadcast']);
+const slider = byId('slider');
+const jump = byId('jump');
+const deployed = new Map();
+const milestones = [];
+const first = new Map();
+let index = 0, timer = null, animation = null;
+
+byId('topology').textContent = '28 layers · ' + cores.filter(Boolean).length + ' deployed cores / ' + cores.length + ' simulated cores · 4 PEs per core';
+byId('cores').innerHTML = cores.map((core, id) =>
+  '<div class="core' + (core ? '' : ' idle') + '" id="memory-' + (id + 4) + '">Core ' + id +
+  (core ? '<div class="bar"><i></i></div>' : ' · idle') + '</div>').join('');
+
+for (const [offset, record] of rows.entries()) {
+  const task = record[2], category = categories[record[3]], operation = record[11];
+  const position = offset + 1;
+  const key = task + ':' + category;
+  if (operation === 'upload') deployed.set(record[5], position);
+  if (operation === 'upload' || operation === 'kernel' || (groups.has(category) && !first.has(key))) {
+    milestones.push(position);
+  }
+  if (!first.has(key)) first.set(key, position);
+}
+slider.max = rows.length;
+jump.add(new Option('Host initial state', 0));
+for (const label of focus) {
+  const entry = [...first].find(([key]) => key.endsWith(':' + label));
+  if (entry) jump.add(new Option(label, entry[1]));
+}
+for (const layer of new Set(plan.map(task => task.layer))) {
+  const firstTask = plan.find(task => task.layer === layer);
+  jump.add(new Option('Layer ' + layer, first.get(firstTask.task_id + ':Kernel begin')));
+}
+
+function endpointRange(endpoint, offset, size) {
+  if (offset === null) return name(endpoint);
+  return name(endpoint) + ' [' + hex(offset) + ', ' + hex(offset + size) + ')';
+}
+
+function drawTransfer(source, destination, color) {
+  cancelAnimationFrame(animation);
+  const canvas = byId('overlay');
+  const box = byId('board').getBoundingClientRect();
+  const scale = devicePixelRatio || 1;
+  canvas.width = box.width * scale;
+  canvas.height = box.height * scale;
+  if (source === undefined || source === destination) return;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+  function center(endpoint) {
+    const r = node(endpoint).getBoundingClientRect();
+    return [r.left + r.width / 2 - box.left, r.top + r.height / 2 - box.top];
+  }
+  const [x, y] = center(source);
+  const [u, v] = center(destination);
+  const theta = Math.atan2(v - y, u - x);
+  const begin = performance.now();
+  function frame(now) {
+    const motion = Math.max(0, Math.min(1, (now - begin) / 520));
+    ctx.clearRect(0, 0, box.width, box.height);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(u, v);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(u, v);
+    ctx.lineTo(u - 11 * Math.cos(theta - .45), v - 11 * Math.sin(theta - .45));
+    ctx.lineTo(u - 11 * Math.cos(theta + .45), v - 11 * Math.sin(theta + .45));
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x + (u - x) * motion, y + (v - y) * motion, 5, 0, Math.PI * 2);
+    ctx.fill();
+    if (motion < 1) animation = requestAnimationFrame(frame);
+  }
+  animation = requestAnimationFrame(frame);
+}
+
+function rowDetails(record) {
+  if (!record) return [];
+  const [end, start, , , source, destination, issuer, pe, from, to, bytes, operation] = record;
+  const actor = issuer === HOST ? 'Host' : name(issuer) + ' / PE ' + pe;
+  const result = [['Operation', operation], ['Issuer', actor]];
+  if (operation !== 'kernel') {
+    const target = to === null && operation === 'remote read' ? name(destination) + ' / PE ' + pe + ' temporary' :
+      endpointRange(destination, to, bytes);
+    result.push(['Source', endpointRange(source, from, bytes)], ['Destination', target], ['Length', format.format(bytes) + ' B']);
+  }
+  result.push(['Clock', (start / 1e6).toFixed(6) + ' to ' + (end / 1e6).toFixed(6) + ' ms']);
+  if (operation === 'upload') result.push(['Interface', 'worker.copy_to()']);
+  return result;
+}
+
+function render(position) {
+  index = Math.max(0, Math.min(rows.length, Number(position)));
+  slider.value = index;
+  const record = rows[index - 1];
+  const [, , task, type, source, destination, , , , , , operation] = record ?? [];
+  const category = categories[type];
+  const step = plan[task];
+  let color = colors.activation;
+  if (operation === 'sync' || operation === 'kernel') color = colors.control;
+  if (category?.startsWith('KV') || (operation === 'upload' && destination === GLOBAL)) color = colors.kv;
+  if (operation === 'upload' && destination !== GLOBAL) color = colors.weights;
+  byId('board').style.setProperty('--active', color);
+  for (let endpoint = SYNC; endpoint < cores.length; ++endpoint) {
+    const card = node(endpoint);
+    card.classList.toggle('source', endpoint === source);
+    card.classList.toggle('destination', endpoint === destination);
+    const core = cores[endpoint];
+    if (core) {
+      card.querySelector('i').style.width = index >= deployed.get(endpoint) ?
+        (100 * core.weight_bytes / core.capacity).toFixed(2) + '%' : '0';
+    }
+  }
+  byId('global').textContent = index >= deployed.get(GLOBAL) ? 'KV deployed' : 'KV waiting for upload';
+  const stage = step ? 'Layer ' + step.layer + ' · T' + task + ' · ' + step.name : 'Deployment';
+  const head = step?.kv_head === undefined ? '' : ' · KV head ' + step.kv_head;
+  byId('position').textContent = format.format(index) + ' / ' + format.format(rows.length) + ' · ' + stage + head;
+  byId('event-title').textContent = operation === 'upload' ? 'Host → ' + name(destination) :
+    category ?? 'Host holds the initial data';
+  byId('description').textContent = descriptions[category] ?? (operation === 'upload' ?
+    'The worker uploads the recorded deployment image into the destination window.' : '');
+  byId('details').replaceChildren(...rowDetails(record).flatMap(([key, value]) => {
+    const term = document.createElement('dt'), definition = document.createElement('dd');
+    term.textContent = key;
+    definition.textContent = value;
+    return [term, definition];
+  }));
+  byId('previous').disabled = index === 0;
+  byId('next').disabled = index === rows.length;
+  drawTransfer(source, destination, color);
+}
+
+function stop() {
+  clearInterval(timer);
+  timer = null;
+  byId('play').textContent = 'Play';
+}
+function select(position) {
+  stop();
+  render(position);
+}
+byId('play').onclick = () => {
+  if (timer !== null) { stop(); return; }
+  if (index === rows.length) render(0);
+  const advance = () => {
+    render(byId('pace').value === 'event' ? index + 1 : milestones.find(step => step > index) ?? rows.length);
+    if (index === rows.length) stop();
+  };
+  byId('play').textContent = 'Pause';
+  timer = setInterval(advance, 750);
+  advance();
+};
+byId('previous').onclick = () => select(index - 1);
+byId('next').onclick = () => select(index + 1);
+slider.oninput = () => select(slider.value);
+jump.onchange = () => { if (jump.value !== '') select(jump.value); jump.selectedIndex = 0; };
+window.addEventListener('resize', () => render(index));
+render(0);
+</script>
+</body>
+</html>
