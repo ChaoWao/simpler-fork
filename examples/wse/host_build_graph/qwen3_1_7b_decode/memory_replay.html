@@ -107,7 +107,10 @@ const descriptions = {
   'Output residual refetch': 'The output-projection PE reads only the residual rows outside its Core’s QKV column range.',
   'KV append': 'The issuing PE appends the new K or V row to the Global KV cache.',
   'Down reduction': 'The down projection PE writes its encoded partial sum to the assigned inbox.',
-  'FFN activation shard': 'The gate/up core writes its completed activation range into its collector’s assigned interval.',
+  'Gate/up BF16 carry': 'The last PE sends both partial BF16 projections to the paired Core. The receiving PEs fold their local K blocks into the carry.',
+  'Attention residual slice': 'The PE reads the packed columns on its side of the Gate/up split.',
+  'Attention residual read for Down': 'The final Down PE fetches the raw residual rows outside this Core’s Gate/up columns.',
+  'FFN activation shard': 'The Gate/up core writes its completed activation rows into the collector’s assigned slots.',
   'FFN input gather': down_column_groups
     ? 'The down projection PE fetches the packed blocks that overlap its core’s assigned input columns.'
     : 'The down projection PE reads one collector’s activation range.',
@@ -144,7 +147,7 @@ const descriptions = {
 };
 const focus = ['QKV gather', 'QKV BF16 carry', 'KV append', 'Context pair contribution', 'Context gather', 'Output BF16 carry', 'Output residual refetch',
   'Attention output shard', 'Attention residual broadcast',
-  'Attention archive shard', 'Attention archive read',
+  'Attention archive shard', 'Attention archive read', 'Attention residual slice', 'Gate/up BF16 carry', 'Attention residual read for Down',
   'FFN activation shard', 'FFN input gather', 'Down BF16 carry', 'FFN output shard', 'Hidden archive read', 'Down reduction',
   'Candidate gather'];
 const groups = new Set([...focus, 'Embedding broadcast', 'KV read', 'Hidden broadcast']);
@@ -233,7 +236,7 @@ function drawTransfer(source, destination, color) {
 
 function rowDetails(record) {
   if (!record) return [];
-  const [end, start, , type, source, destination, issuer, pe, from, to, bytes, operation] = record;
+  const [end, start, , type, source, destination, issuer, pe, from, to, bytes, operation, semantic] = record;
   const actor = issuer === HOST ? 'Host' : name(issuer) + ' / PE ' + pe;
   const result = [['Operation', operation], ['Issuer', actor]];
   if (operation !== 'kernel') {
@@ -247,11 +250,20 @@ function rowDetails(record) {
     result.push([first === last ? 'Destination PE' : 'Destination PEs', first === last ? String(first) : first + '–' + last],
       ['Encoding', bytes < 256 * output_carry_pes ? 'Packed BF16' : 'BF16']);
   }
+  if (categories[type] === 'Gate/up BF16 carry') {
+    const [encoding, fragments] = semantic?.[2] ?? ['BF16', []];
+    result.push(['Destination PEs', '0–3'], ['Encoding', encoding]);
+    if (fragments.length) result.push(['Bytes by PE', fragments.map(format.format).join(' / ') + ' B']);
+  }
+  if (categories[type] === 'FFN activation shard' && semantic?.[2]) {
+    const [count, [first, stop]] = semantic[2];
+    result.push(['Logical shards', count], ['Activation rows', '[' + first + ', ' + stop + ')']);
+  }
   if (categories[type] === 'Down BF16 carry') {
     result.push(['Destination PEs', '0–3'], ['Encoding', bytes < 1024 ? 'Packed BF16' : 'BF16']);
   }
   if (categories[type] === 'QKV BF16 carry') {
-    result.push(['Destination PEs', '0–3'], ['Encoding', 'BF16']);
+    result.push(['Destination PEs', '0–3'], ['Encoding', bytes < 512 ? 'Packed BF16' : 'BF16']);
   }
   result.push(['Clock', (start / 1e6).toFixed(6) + ' to ' + (end / 1e6).toFixed(6) + ' ms']);
   if (operation === 'upload') result.push(['Interface', 'worker.copy_to()']);

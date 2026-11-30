@@ -39,17 +39,30 @@ in shared synchronization SRAM. Consumers copy and decode their lane before
 checking that scale. Each retains the raw lane for its later residual add
 and applies the scale and gamma locally.
 
-Gate/up uses 36 cores and rotates surplus tiles across PEs. A PE with its
-normalized lane ready can compute one K block of up to 296 columns while other local
-lanes arrive. The block never reads outside this PE's lane. Its FP32 partials
-stay in the PE's slice of the temporary logits buffer. Each projection folds
-the K blocks and rounds to BF16 in column order. In full decode each PE
-encodes its own completed activation tiles. The uploader joins those
-records in original tile order and writes the shard into a fixed slot on
-its collector.
-The collector PE waits for all nine producers and stores their activation records
-contiguously. The collector sits on a core in the Down group that consumes most
-of those records. When a core belongs to both groups, it keeps its own upload
+Gate/up uses all 36 cores. Each nine-core collector band has four pairs
+and one core with a full-width shard. Both cores in a pair hold the same
+contiguous output rows. Their weights split at input column 888, a BF16
+rounding boundary. Each core reads only the attention residual columns
+it needs. The owner of the lane that crosses the cut publishes two
+packed records.
+
+Each PE computes its available K blocks into its slice of the temporary
+logits buffer. The first core applies the shared BF16 rounding order to
+its blocks. Each PE packs its own BF16 accumulators losslessly and
+keeps the original bytes when compression gives no savings. The last
+PE sends one packet with all four fragments and publishes their lengths
+in the shared readiness word. The receiving PEs compute local blocks before
+waiting for the packet. Each decodes its own fragment, folds the carry in
+column order and packs its part of the
+two original activation shards. The last PE uploads both in one packet
+to the two adjacent collector slots. The core with a full-width shard rotates
+surplus tiles across PEs and can compute one K block from its own lane
+while the other lanes arrive.
+
+The collector PE waits for five packets representing nine logical shards,
+then packs the activation records contiguously. The collector sits on a core
+in the Down group that consumes most of those records. The Host prefers the
+eligible core that produces the most local activation rows. When a core belongs to both groups, it keeps its own upload
 and the main Down fetch local. The collector publishes the byte ranges that
 overlap each Down column group.
 Every group contains four cores with 512 output rows each. The column boundaries
@@ -65,18 +78,24 @@ read the four fragment lengths from the shared readiness word and decode only
 their own 128 rows. The raw BF16 copy is used when all four fragments are raw.
 
 Each core in the final Down column group
-owns its complete output lane. It adds the residual and packs the lane locally
-for the next layer. Single-layer diagnostics use row shards and fixed-size compressed packets.
+owns its complete output lane. Each PE fetches any residual rows outside
+its core's Gate/up columns before adding the residual. The owner packs the
+lane locally for the next layer. Single-layer diagnostics use row shards and fixed-size compressed packets.
 
 After layer 0, QKV and Attention also run inside the decoder task. Each head
 places Q0 and Q1 on one pair of cores and K and V on another. Each pair
 partitions the weights at column 888, a BF16 accumulation boundary. The
 Down owner packs the split residual lane into two records. Each QKV core
 reads only the columns it uses and computes its K blocks when the local
-inputs are ready. The first core sends one BF16 carry for both projections.
+inputs are ready. The first core packs each PE's BF16 rows independently and
+sends one carry for both projections. Fragment lengths travel in the shared
+readiness word.
 The second core folds in its K blocks in the original order and prepares
-both results. The output projection reuses its local residual rows and
-fetches the rows outside its QKV column range.
+both results. On the core's first entry into this column group, PE 0
+computes the rotary coefficients for the token position before preparing
+its input. The core reuses the shared coefficients for the rest of the
+decode. The output projection reuses its local residual rows and fetches
+the rows outside its QKV column range.
 Each Attention leader waits for the
 Q0 and Q1 operands before scoring. Each PE checks for K and V readiness
 before reading the page that contains the new token. Historical KV pages

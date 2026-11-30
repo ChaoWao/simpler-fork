@@ -106,14 +106,26 @@ def output_carry_bytes(word, group_pes):
     return None
 
 
+def carry_fragment_sizes(word, pes, values):
+    if not 0 < word < 1 << (8 * pes):
+        return ()
+    fragments = tuple(((word >> (8 * pe)) & 0xFF) + 1 for pe in range(pes))
+    minimum = 2 + values * 11 // 8
+    return fragments if all(minimum <= size <= 2 * values for size in fragments) else ()
+
+
+def qkv_carry_sizes(word, pes):
+    return (128,) * pes if word == 1 else carry_fragment_sizes(word, pes, 64)
+
+
 def down_carry_interval(word, pes, packed):
     """Return the relative scratch offset and payload bytes of a Down carry."""
     fragment_bytes = 256
     raw_bytes = fragment_bytes * pes
     if not packed:
         return (0, raw_bytes) if word == 1 else None
-    fragments = tuple(((word >> (8 * pe)) & 0xFF) + 1 for pe in range(pes))
-    if not 0 <= word < 1 << (8 * pes) or not all(178 <= size <= fragment_bytes for size in fragments):
+    fragments = carry_fragment_sizes(word, pes, 128)
+    if not fragments:
         return None
     size = sum(fragments)
     return (0 if size == raw_bytes else raw_bytes + pes * (fragment_bytes + 2)), size

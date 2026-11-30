@@ -37,8 +37,8 @@ from .deployment import (
     LAYERS,
     OUTPUT_COLUMN_CUTS,
     PHASES,
-    SCRATCH_BYTES,
     SCRATCH_OFFSET,
+    SINGLE_LAYER_SCRATCH_BYTES,
     SYNC_ROLES,
     VOCAB,
     Scratch,
@@ -47,6 +47,7 @@ from .deployment import (
     root_core,
     upload_weights,
 )
+from .gate_projection import GATE_COLUMN_SPLIT
 from .output_projection import QKV_COLUMN_CUTS
 
 SYNC_BYTES = LAYERS * SYNC_ROLES * CORES * 4 * 4
@@ -166,7 +167,7 @@ def restore_layer(worker, windows, global_mem, first, state, previous_hidden, to
     if state is not None:
         if state["resume"].tolist() != [layer, stage, token, position] or state["scratch"].shape != (
             CORES,
-            SCRATCH_BYTES,
+            SINGLE_LAYER_SCRATCH_BYTES,
         ):
             raise ValueError("snapshot does not precede this layer, stage, token or scratch layout")
         for core, window in enumerate(windows):
@@ -231,7 +232,12 @@ def collect_ffn_tiles(worker, windows, metadata, plan, out):
         counts = scratch_data(worker, window, "ffn_tiles", torch.int32, LAYERS * 4).reshape(LAYERS, 4)[layers]
         for layer, row in zip(layers, counts.tolist(), strict=True):
             blocks = weights.layers[layer].ffn_width // 32
-            expected = [sum((block + core + layer) % 4 == pe for block in range(blocks)) for pe in range(4)]
+            partner = weights.gate_partners[layer][core]
+            other = abs(partner) - 1
+            if partner:
+                blocks += metadata[other].layers[layer].ffn_width // 32
+            rotation = 0 if partner else core + layer
+            expected = [sum((block + rotation) % 4 == pe for block in range(blocks)) for pe in range(4)]
             if row != expected:
                 raise ValueError(f"Core {core}, layer {layer}: inconsistent measured FFN tile distribution {row}")
         per_core.append({"core_id": core, "tiles": counts.tolist()})
@@ -338,7 +344,7 @@ def run(options):
             values.append(append[:, 1].contiguous())
             if options.save_state:
                 scratch = torch.stack(
-                    [copy_at(worker, w + SCRATCH_OFFSET, torch.uint8, SCRATCH_BYTES) for w in windows]
+                    [copy_at(worker, w + SCRATCH_OFFSET, torch.uint8, SINGLE_LAYER_SCRATCH_BYTES) for w in windows]
                 )
                 save_file(
                     {
@@ -381,9 +387,14 @@ def run(options):
                 "shared_hidden_rms": len(layers) > 1,
                 "shared_attention_rms": len(layers) > 1,
                 "gate_up_early_compute": len(layers) > 1,
+                "gate_columns": [list(meta[0].gate_partners[layer]) for layer in layers] if len(layers) > 1 else [],
+                "gate_column_split": GATE_COLUMN_SPLIT if len(layers) > 1 else 0,
+                "packed_gate_carry": len(layers) > 1,
+                "ffn_coalesced_upload": len(layers) > 1,
                 "head_owned_qkv": len(layers) > 1,
                 "qkv_chunk_schedule": len(layers) > 1,
                 "qkv_column_cuts": QKV_COLUMN_CUTS if len(layers) > 1 else (),
+                "qkv_rotary_reuse": len(layers) > 1,
                 "down_within_ffn": True,
                 "hidden_archive_cores": [
                     [hidden_archive_core(layer, lane, len(layers) > 1) for lane in range(4)] for layer in range(LAYERS)

@@ -24,7 +24,7 @@ constexpr unsigned MAX_FFN = 192;
 constexpr unsigned INTERMEDIATE = 6144;
 constexpr unsigned MAX_VOCAB = 4224;
 constexpr unsigned SYNC_READY_OFFSET = 0;
-constexpr unsigned SYNC_ROLES = 27;
+constexpr unsigned SYNC_ROLES = 29;
 constexpr unsigned SYNC_BYTES = SYNC_READY_OFFSET + LAYERS * SYNC_ROLES * CORES * PES * sizeof(uint32_t);
 constexpr unsigned METADATA_BYTES = 8192;
 constexpr uint64_t SCRATCH_OFFSET = 96ULL << 20;
@@ -40,7 +40,9 @@ constexpr unsigned HIDDEN_ARCHIVE_RANK = 5;
 constexpr unsigned RESIDUAL_LANE_ROWS = HIDDEN / PES;
 constexpr unsigned PROJECTION_CORES_PER_LANE = HIDDEN / PES / OUTPUT_ROWS_PER_CORE;
 constexpr unsigned FFN_COLLECTOR_WIDTH = CORES / PES;
+constexpr unsigned FFN_PACKETS_PER_COLLECTOR = (FFN_COLLECTOR_WIDTH + 1) / 2;
 constexpr unsigned QKV_INPUT_READY = 3;
+constexpr unsigned FFN_NORM_READY = 4;
 constexpr unsigned QKV_PROJECTION_READY = 6;
 constexpr unsigned FFN_SHARD_READY = 11;
 constexpr unsigned FFN_INPUT_READY = 12;
@@ -58,7 +60,13 @@ constexpr unsigned HIDDEN_RMS_READY = 23;
 constexpr unsigned ATTENTION_RMS_READY = 24;
 constexpr unsigned OUTPUT_CARRY_READY = 25;
 constexpr unsigned QKV_CARRY_READY = 26;
+constexpr unsigned GATE_PART_DONE = 27;
+constexpr unsigned GATE_CARRY_READY = 28;
 constexpr unsigned PROJECTION_ROUND_STEP = 296;
+constexpr unsigned GATE_COLUMN_SPLIT = 3 * PROJECTION_ROUND_STEP;
+constexpr unsigned GATE_PAIR_ROWS = 2 * MAX_FFN;
+constexpr unsigned GATE_MAX_PE_VALUES = 2 * GATE_PAIR_ROWS / PES;
+
 constexpr unsigned QKV_COLUMN_SPLIT = 3 * PROJECTION_ROUND_STEP;
 constexpr unsigned OUTPUT_COLUMN_CUTS[] = {0, 592, 1184, 1776, HIDDEN};
 constexpr unsigned DOWN_ROUND_STEP = 324;
@@ -78,6 +86,9 @@ constexpr unsigned GATE_UP_EARLY_COMPUTE = DOWN_CHUNK_COMPUTE + (1u << MAX_DOWN_
 constexpr unsigned OUTPUT_COLUMN_COMPUTE = GATE_UP_EARLY_COMPUTE + 1;
 constexpr unsigned QKV_CHUNKS = (HIDDEN + PROJECTION_ROUND_STEP - 1) / PROJECTION_ROUND_STEP;
 constexpr unsigned QKV_CHUNK_COMPUTE = OUTPUT_COLUMN_COMPUTE + 1;
+constexpr unsigned QKV_ROTARY_PREPARE = QKV_CHUNK_COMPUTE + (1u << QKV_CHUNKS) - 1;
+constexpr unsigned GATE_SLICE_COMPUTE = QKV_ROTARY_PREPARE + 1;
+constexpr unsigned GATE_CARRY_FOLD = GATE_SLICE_COMPUTE + 1;
 
 // All offsets are bytes relative to the owning Core's local window.
 struct LayerWeights {
@@ -90,6 +101,8 @@ struct Metadata {
     LayerWeights layers[LAYERS];
     uint64_t initial_layer;
     uint32_t down_cuts[LAYERS][PES + 1];
+    int8_t gate_partners[LAYERS][CORES];
+    uint8_t ffn_collectors[LAYERS][PES];
 };
 static_assert(sizeof(Metadata) <= METADATA_BYTES);
 
@@ -124,6 +137,10 @@ struct alignas(64) Scratch {
     BF16 hidden_fallback[LAYERS][HIDDEN];
     uint8_t output_packet[PES][ARCHIVE_BYTES_PER_BLOCK];
     uint8_t best_packet[CANDIDATE_BYTES];
+    BF16 gate_carry[2 * GATE_PAIR_ROWS];
+    uint8_t gate_records[GATE_PAIR_ROWS / OUTPUT_ROWS_PER_PE][2 + 2 * OUTPUT_ROWS_PER_PE];
+    uint8_t gate_wire[2 * GATE_PAIR_ROWS * sizeof(BF16)];
+    uint16_t gate_lengths[PES];
 };
 static_assert(std::is_standard_layout_v<Scratch>);
 static_assert(SCRATCH_OFFSET + sizeof(Scratch) < (100ULL << 20) - (256ULL << 10));

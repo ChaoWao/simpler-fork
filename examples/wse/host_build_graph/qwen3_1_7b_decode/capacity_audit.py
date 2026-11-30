@@ -21,6 +21,21 @@ from pathlib import Path
 
 from simpler_setup.kernel_compiler import KernelCompiler
 
+from .gate_projection import (
+    FFN_NORM_READY,
+    GATE_CARRY_READY,
+    GATE_COLUMN_SPLIT,
+    GATE_PART_DONE,
+    down_collectors,
+    down_residual_refetches,
+    ffn_packet_spans,
+    ffn_row_bounds,
+    gate_carry_fragments,
+    gate_carry_rows,
+    gate_columns,
+    gate_input_span,
+    gate_partners,
+)
 from .output_projection import (
     attention_lane_core,
     context_readers,
@@ -32,6 +47,7 @@ from .output_projection import (
     output_packet_pes,
     output_residual_refetches,
     packed_columns,
+    qkv_carry_sizes,
     qkv_columns,
     qkv_input_span,
 )
@@ -167,7 +183,36 @@ def qkv_weight_placement(names, core_count, qkv_cuts):
             require({c for c, _ in names[prefix + norm + ".weight"]} == expected, "QKV norm placement")
 
 
-def checkpoint(root, reference, layout, head_owned=False, column_cuts=(), output_cuts=(), qkv_cuts=()):
+def gate_weight_coverage(name, shards, shape, placement, cut):
+    layer = int(name.split(".")[2])
+    boundaries = ffn_row_bounds(layer)
+    require(shape == [boundaries[-1], 2048] and len(shards) == len(placement[layer]), "Gate/up weight dimensions")
+    expected = set()
+    for core, partner in enumerate(placement[layer]):
+        other = abs(partner) - 1 if partner else core
+        start, stop = boundaries[min(core, other)], boundaries[max(core, other) + 1]
+        low, high = gate_columns(partner, cut)
+        expected.add((core, start, stop, (low, high), 2 * (high - low) * (stop - start)))
+    observed = {
+        (core, w["low"], w["high"], tuple(w.get("columns", (0, shape[1]))), w["bytes"])
+        for core, w in shards
+        if w["axis"] == 0
+    }
+    require(observed == expected, f"{name} Gate/up tile placement")
+
+
+def checkpoint(root, reference, layout, manifest):
+    head_owned = manifest.get("head_owned_qkv", False)
+    column_cuts = manifest.get("down_column_cuts", ())
+    output_cuts = manifest.get("output_column_cuts", ())
+    qkv_cuts = manifest.get("qkv_column_cuts", ())
+    gate = manifest.get("gate_columns", ())
+    gate_cut = manifest.get("gate_column_split", 0)
+    if gate:
+        require(
+            gate_cut == GATE_COLUMN_SPLIT and gate == [gate_partners(layer) for layer in manifest["layers"]],
+            "Gate/up placement differs from deployed plan",
+        )
     index = read(root / "model.safetensors.index.json")["weight_map"]
     manifest = read(reference / "manifest.json")
     tensors = {}
@@ -190,6 +235,9 @@ def checkpoint(root, reference, layout, head_owned=False, column_cuts=(), output
     require(embed[0] == head[0] and digest(*embed[1:]) == digest(*head[1:]), "Tied output weight differs")
     for name, shards in names.items():
         shape, _, _, size = tensors[name]
+        if gate and name.endswith(("mlp.gate_proj.weight", "mlp.up_proj.weight")):
+            gate_weight_coverage(name, shards, shape, gate, gate_cut)
+            continue
         if column_cuts and name.endswith("mlp.down_proj.weight"):
             down_weight_coverage(name, shards, shape, column_cuts)
             continue
@@ -485,9 +533,23 @@ def packed_archive_rows(rows, shards, owner, lane, consumers, max_bytes, extra_r
     return [r for r in rows if r[5] <= shards]
 
 
-def archive_lanes(slots, layers, cores, pes, roles, role, coalesced, packed_bytes=0, column_groups=False, owners=()):
+def archive_lanes(
+    slots,
+    geometry,
+    role,
+    coalesced,
+    packed_bytes=0,
+    column_groups=False,
+    owners=(),
+    *,
+    gate=(),
+    cut=0,
+    ffn_coalesced=False,
+):
+    layers, cores, pes, roles = geometry
     attention = role == 13
-    shards = (16 // pes if coalesced else 16) if attention else cores // pes
+    band_width = cores // pes
+    shards = (16 // pes if coalesced else 16) if attention else band_width
     for layer in range(layers):
         root = (4 * layer + layer % 4) % cores
         consumer_cores = range(cores) if attention else ((root + rank) % cores for rank in range(1, 32, 2))
@@ -495,6 +557,8 @@ def archive_lanes(slots, layers, cores, pes, roles, role, coalesced, packed_byte
         reset_layer = min(layer + 1, layers - 1)
         reset_core = (root + (not column_groups)) % cores if attention else (4 * reset_layer + reset_layer % 4) % cores
         for lane in range(pes):
+            if not attention and ffn_coalesced:
+                shards = len(tuple(ffn_packet_spans(gate[layer], lane * band_width, (lane + 1) * band_width)))
             offset = ((layer * roles + role) * cores + root) * pes * 4 + lane * 4
             rows = slots.pop(offset, [])
             readers = consumers
@@ -504,7 +568,13 @@ def archive_lanes(slots, layers, cores, pes, roles, role, coalesced, packed_byte
                 collector = (root + lane * 8) % cores if attention else min(c for c in consumers if c // shards == lane)
                 if attention and owners:
                     collector = owners[layer][lane]
-                rows = packed_archive_rows(rows, shards, collector, lane, consumers, packed_bytes)
+                extra = ()
+                cuts = ()
+                if attention and gate:
+                    readers = {core for core in consumers if gate_input_span(gate[layer][core], cut, lane)}
+                    extra = down_residual_refetches(layer, gate[layer], cut, lane).keys()
+                    cuts = (0, cut, 2048)
+                rows = packed_archive_rows(rows, shards, collector, lane, readers, packed_bytes, extra, cuts)
                 readers = {collector}
             writes = [(a, value) for a, _, _, _, store, value in rows if store and value]
             reads = [(b, core, pe, value) for _, b, core, pe, store, value in rows if not store]
@@ -681,7 +751,16 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
             [attention_lane_core((4 * layer + layer % 4) % cores, cores, lane, pes, output_cuts) for lane in range(pes)]
             for layer in range(layers)
         ]
-        residual_rms_lifetimes(slots, attention_cores, cores, pes, roles, 24)
+        residual_rms_lifetimes(
+            slots,
+            attention_cores,
+            cores,
+            pes,
+            roles,
+            24,
+            gate=manifest.get("gate_columns", ()),
+            cut=manifest.get("gate_column_split", 0),
+        )
     if tail:
         layer = layers - 1
         root = (4 * layer + layer % 4) % cores
@@ -706,15 +785,17 @@ def qkv_carry_lifetimes(slots, layers, cores, pes, roles):
             [clear] = [row for row in rows if row[4] and not row[5]]
             reads = [row for row in rows if not row[4]]
             require(
-                (release[2], release[5], clear[2]) == (source, 1, target)
+                release[2] == source
+                and clear[2] == target
+                and qkv_carry_sizes(release[5], pes)
                 and len(reads) == pes
                 and {row[2:4] for row in reads} == {(target, pe) for pe in range(pes)}
-                and all(release[0] <= row[1] <= clear[0] and row[5] == 1 for row in reads),
+                and all(release[0] <= row[1] <= clear[0] and row[5] == release[5] for row in reads),
                 "QKV column carry lifetime",
             )
 
 
-def residual_rms_lifetimes(slots, archive_cores, cores, pes, roles, role, qkv_cuts=()):
+def residual_rms_lifetimes(slots, archive_cores, cores, pes, roles, role, qkv_cuts=(), *, gate=(), cut=0):
     def check(layer, owner, lane, publisher, consumers, reset):
         address = (((layer * roles + role) * cores + owner) * pes + lane) * 4
         rows = slots.pop(address, [])
@@ -745,6 +826,7 @@ def residual_rms_lifetimes(slots, archive_cores, cores, pes, roles, role, qkv_cu
             if role == 24 or layer == last or (core - following) % cores < 32
             for pe in range(pes)
             if not qkv_cuts or layer == last or qkv_input_span((core - following) % cores, pe, qkv_cuts, pes)
+            if not gate or gate_input_span(gate[layer][core], cut, pe)
         }
         reset = source if role == 24 else (sink, sink % pes)
         scale, _ = check(layer, scale_core if role == 24 else root, 0, source, readers, reset)
@@ -810,7 +892,14 @@ def binary_word_lifetimes(slots, width, pe_count, core_count, roles, archive_pul
             require(all(publish[0] <= end <= clear[0] for end, _ in reads), "Kernel word reused before all consumers")
 
 
-def column_lifetimes(slots, layers, cores, pes, roles, cuts, chunk_schedule, collectors, packed_down):
+def column_lifetimes(slots, geometry, manifest):
+    layers, cores, pes, roles = geometry
+    cuts = manifest["down_column_cuts"]
+    chunk_schedule = manifest.get("down_chunk_schedule", False)
+    collectors = manifest.get("ffn_collectors", ())
+    packed_down = manifest.get("packed_down_carry", False)
+    ffn_coalesced = manifest.get("ffn_coalesced_upload", False)
+
     def check(layer, role, core, index, publisher, reader_pes, reset, max_bytes):
         address = ((layer * roles + role) * cores + core) * pes * 4 + index * 4
         rows = slots.pop(address, [])
@@ -840,9 +929,13 @@ def column_lifetimes(slots, layers, cores, pes, roles, cuts, chunk_schedule, col
         all_cores = {c for group in actors for c in group}
         width = cores // pes
         if collectors:
-            expected = [
-                min((c for c in group if c // width == lane), default=group[0]) for lane, group in enumerate(actors)
-            ]
+            expected = (
+                down_collectors(layer)
+                if ffn_coalesced
+                else [
+                    min((c for c in group if c // width == lane), default=group[0]) for lane, group in enumerate(actors)
+                ]
+            )
             require(collectors[layer] == expected, "FFN collector placement")
         gate_widths = [192 if (c - 12 * layer) % cores < 12 else 160 for c in range(cores)]
         for lane in range(pes):
@@ -870,6 +963,63 @@ def column_lifetimes(slots, layers, cores, pes, roles, cuts, chunk_schedule, col
                 check(layer, 22, target, 0, (source, None), {(target, p) for p in range(pes)}, (target, 0), 1)
 
 
+def gate_word_scope(layer, role, slot, write, value):
+    require(role == FFN_NORM_READY or slot == 0, "Gate/up word outside its slot")
+    return (27, 4) if role == FFN_NORM_READY and write and not value else (layer, 3)
+
+
+def gate_lifetimes(slots, gate, cut, cores, pes, roles, packed):
+    def addr(layer, core, role, pe=0):
+        return ((layer * roles + role) * cores + core) * pes * 4 + pe * 4
+
+    finishers = {}
+    for layer, partners in enumerate(gate):
+        for core, partner in enumerate(partners):
+            if not partner:
+                continue
+            rows = slots.pop(addr(layer, core, GATE_PART_DONE), [])
+            require(all(row[2] == core and row[4] for row in rows), "Gate/up completion issuer")
+            check_local_projection_records(rows, range(pes))
+            finishers[layer, core] = next(row for row in rows if row[5] == pes)
+            for pe in range(pes):
+                rows = slots.pop(addr(layer, core, FFN_NORM_READY, pe), [])
+                if not gate_input_span(partner, cut, pe):
+                    require(not rows, "Unused Gate/up input word")
+                    continue
+                [publish] = [r for r in rows if r[4] and r[5] == 1]
+                [reset] = [r for r in rows if r[4] and r[5] == 0]
+                loads = [r for r in rows if not r[4]]
+                require(
+                    publish[2:4] == reset[2:4] == (core, pe)
+                    and {r[2:4] for r in loads} == {(core, reader) for reader in range(pes)}
+                    and len(loads) == pes
+                    and all(publish[0] <= r[1] <= reset[0] and r[5] == 1 for r in loads),
+                    "Gate/up normalized input lifetime",
+                )
+        for core, partner in enumerate(partners):
+            if partner >= 0:
+                continue
+            source = -partner - 1
+            rows = slots.pop(addr(layer, core, GATE_CARRY_READY), [])
+            [publish] = [r for r in rows if r[4] and r[5]]
+            fragments = gate_carry_fragments(publish[5], gate_carry_rows(layer, source, core), packed)
+            [reset] = [r for r in rows if r[4] and r[5] == 0]
+            loads = [r for r in rows if not r[4]]
+            sender = finishers[layer, source]
+            receiver = finishers[layer, core]
+            require(
+                fragments
+                and publish[2:4] == sender[2:4]
+                and sender[1] <= publish[0]
+                and reset[2:4] == receiver[2:4]
+                and receiver[1] <= reset[0]
+                and {r[2:4] for r in loads} == {(core, pe) for pe in range(pes)}
+                and len(loads) == pes
+                and all(publish[0] <= r[1] <= reset[0] and r[5] == publish[5] for r in loads),
+                "Gate/up cross-core carry lifetime",
+            )
+
+
 def kernel_sync(run, capacity, manifest, coalesced):
     archive_pull = manifest.get("hidden_input") == "compact_archive_pull"
     lane_archive = manifest.get("attention_residual") == "lane_archive_pull"
@@ -884,6 +1034,8 @@ def kernel_sync(run, capacity, manifest, coalesced):
     packed_residual = manifest.get("packed_residual", False)
     head_owned = manifest.get("head_owned_qkv", False)
     qkv_cuts = manifest.get("qkv_column_cuts", ())
+    gate = manifest.get("gate_columns", ())
+    cut = manifest.get("gate_column_split", 0)
     counts = Counter()
     slots = defaultdict(list)
     lane_slots = defaultdict(list)
@@ -906,9 +1058,14 @@ def kernel_sync(run, capacity, manifest, coalesced):
             require(write in (0, 1) and (write or value), "Unexpected synchronization operation")
             per_layer[layer] += 1
             counts["publish" if write and value else "clear" if write else "successful_acquire"] += 1
-            if pipeline and (role >= 16 or chunk_schedule and role == 12):
+            gate_word = gate and (
+                role in (GATE_PART_DONE, GATE_CARRY_READY) or role == FFN_NORM_READY and gate[word_layer][owner]
+            )
+            if gate_word or pipeline and (role >= 16 or chunk_schedule and role == 12):
                 scope = (
-                    residual_rms_scope(word_layer, owner, write, value, core_count, role)
+                    gate_word_scope(word_layer, role, author, write, value)
+                    if gate_word
+                    else residual_rms_scope(word_layer, owner, write, value, core_count, role)
                     if role in (23, 24)
                     else (word_layer, 3)
                     if packed_residual and role == 16 and not write and value == pe_count
@@ -916,10 +1073,7 @@ def kernel_sync(run, capacity, manifest, coalesced):
                     if qkv_cuts and role == 16 and not write and stage == 3
                     else pipeline_signal_scope(word_layer, role, write, value, resident, tail)
                 )
-                require(
-                    (layer, stage) == scope,
-                    "Cross-layer word outside its stage",
-                )
+                require((layer, stage) == scope, "Pipeline word outside its stage")
                 lane_slots[offset].append((beg, end, core, pe, write, value))
                 continue
             if head_owned and role == 6:
@@ -1011,29 +1165,27 @@ def kernel_sync(run, capacity, manifest, coalesced):
         attention_packet_bytes = (1025 if manifest.get("shared_attention_rms") else 1029) if packed_residual else 0
         archive_lanes(
             lane_slots,
-            layer_count,
-            core_count,
-            pe_count,
-            roles,
+            (layer_count, core_count, pe_count, roles),
             13,
             coalesced,
             attention_packet_bytes,
             column_groups,
             attention_owners,
+            gate=gate,
+            cut=cut,
         )
     if down_fused:
         ffn_packet_bytes = core_count // pe_count * 6 * 65 if packed_ffn else 0
         archive_lanes(
             lane_slots,
-            layer_count,
-            core_count,
-            pe_count,
-            roles,
+            (layer_count, core_count, pe_count, roles),
             14,
             coalesced,
             ffn_packet_bytes,
             column_groups,
             collectors,
+            gate=gate,
+            ffn_coalesced=manifest.get("ffn_coalesced_upload", False),
         )
     if coalesced:
         local_projection_lifetimes(
@@ -1050,17 +1202,8 @@ def kernel_sync(run, capacity, manifest, coalesced):
     if head_owned:
         local_projection_lifetimes(lane_slots, layer_count, core_count, pe_count, roles, 6)
     if column_groups:
-        column_lifetimes(
-            lane_slots,
-            layer_count,
-            core_count,
-            pe_count,
-            roles,
-            manifest["down_column_cuts"],
-            chunk_schedule,
-            collectors,
-            manifest.get("packed_down_carry", False),
-        )
+        column_lifetimes(lane_slots, (layer_count, core_count, pe_count, roles), manifest)
+    gate_lifetimes(lane_slots, gate, cut, core_count, pe_count, roles, manifest.get("packed_gate_carry", False))
     if pipeline:
         cross_layer_lifetimes(lane_slots, layer_count, core_count, pe_count, roles, manifest)
     require(not lane_slots, "Unexpected archive lane word")
@@ -1085,16 +1228,7 @@ def audit(run, model, reference, spec):
     reserve = config["runtime"]["sram_reserve_bytes_per_core"]
     abi, tiles = kernel_layout(layout)
     cores = core_placement(layout, abi, hw, reserve)
-    head_owned = manifest.get("head_owned_qkv", False)
-    prove = checkpoint(
-        model,
-        reference,
-        layout,
-        head_owned,
-        manifest.get("down_column_cuts", ()),
-        manifest.get("output_column_cuts", ()),
-        manifest.get("qkv_column_cuts", ()),
-    )
+    prove = checkpoint(model, reference, layout, manifest)
     kv = layout["global_kv"]
     require(
         kv["offset"] == 0

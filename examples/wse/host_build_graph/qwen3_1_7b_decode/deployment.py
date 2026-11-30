@@ -16,6 +16,7 @@ from contextlib import ExitStack
 import torch
 from safetensors import safe_open
 
+from .gate_projection import GATE_COLUMN_SPLIT, down_collectors, ffn_widths, gate_partners
 from .output_projection import OUTPUT_COLUMN_CUTS, QKV_COLUMN_CUTS
 
 CORES, LAYERS, HIDDEN, HEAD, KV_HEADS, CONTEXT = 36, 28, 2048, 128, 8, 512
@@ -25,7 +26,7 @@ ARCHIVE_BYTES_PER_BLOCK = 49
 CONTEXT_ARCHIVE_BYTES_PER_BLOCK = 53
 FFN_ARCHIVE_BYTES_PER_BLOCK = 53
 HIDDEN_ARCHIVE_RANK = 5
-SYNC_ROLES = 27
+SYNC_ROLES = 29
 METADATA_BYTES = 8192
 SCRATCH_OFFSET = 96 << 20
 PHASES = (
@@ -61,6 +62,8 @@ class Metadata(ct.Structure):
         ("layers", LayerWeights * LAYERS),
         ("initial_layer", ct.c_uint64),
         ("down_cuts", (ct.c_uint32 * 5) * LAYERS),
+        ("gate_partners", (ct.c_int8 * CORES) * LAYERS),
+        ("ffn_collectors", (ct.c_uint8 * 4) * LAYERS),
     ]
 
 
@@ -102,11 +105,16 @@ class Scratch(ct.Structure):
             ("hidden_fallback", ct.c_uint16 * (LAYERS * HIDDEN)),
             ("output_packet", ct.c_uint8 * (4 * ARCHIVE_BYTES_PER_BLOCK)),
             ("best_packet", ct.c_uint8 * 5),
+            ("gate_carry", ct.c_uint16 * (2 * 384)),
+            ("gate_records", ct.c_uint8 * (12 * 66)),
+            ("gate_wire", ct.c_uint8 * 1536),
+            ("gate_lengths", ct.c_uint16 * 4),
         ]
     )
 
 
 SCRATCH_BYTES = (ct.sizeof(Scratch) + 63) // 64 * 64
+SINGLE_LAYER_SCRATCH_BYTES = (Scratch.best_packet.offset + Scratch.best_packet.size + 63) // 64 * 64
 
 
 def root_core(layer):
@@ -117,19 +125,6 @@ def hidden_archive_core(layer, lane, column_groups=False):
     if column_groups:
         return (root_core(layer) + 2 * (12 + lane) + 1) % CORES
     return (root_core(layer) + lane * (QKV_CORES // 4) + HIDDEN_ARCHIVE_RANK) % CORES
-
-
-def down_collectors(layer):
-    width = CORES // 4
-    result = []
-    for group in range(4):
-        cores = [(root_core(layer) + 2 * (group * 4 + lane) + 1) % CORES for lane in range(4)]
-        result.append(min((core for core in cores if core // width == group), default=cores[0]))
-    return result
-
-
-def ffn_widths(layer):
-    return [192 if (c - 12 * layer) % CORES < 12 else 160 for c in range(CORES)]
 
 
 def down_column_cuts(layer):
@@ -224,10 +219,21 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initi
                 put(weights, "output", attention + "o_proj.weight", 0, start, start + rows, columns)
         widths = ffn_widths(layer)
         meta.down_cuts[layer][:] = down_column_cuts(layer)
+        meta.ffn_collectors[layer][:] = down_collectors(layer)
         weights.ffn_width = widths[core]
         start = sum(widths[:core])
+        partners = gate_partners(layer) if head_owned_qkv else [0] * CORES
+        meta.gate_partners[layer][:] = partners
+        partner = partners[core]
+        stop = start + widths[core]
+        columns = None
+        if partner:
+            other = abs(partner) - 1
+            first_core, last_core = sorted((core, other))
+            start, stop = sum(widths[:first_core]), sum(widths[: last_core + 1])
+            columns = (0, GATE_COLUMN_SPLIT) if partner > 0 else (GATE_COLUMN_SPLIT, HIDDEN)
         for name in ("gate", "up"):
-            put(weights, name, prefix + f"mlp.{name}_proj.weight", 0, start, start + widths[core])
+            put(weights, name, prefix + f"mlp.{name}_proj.weight", 0, start, stop, columns)
         if role < QKV_CORES and role % OUTPUT_RANK_STRIDE == 1:
             index = role // OUTPUT_RANK_STRIDE
             if head_owned_qkv:

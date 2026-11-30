@@ -31,10 +31,10 @@ def replay_data(run, trace, core_count):
     categories = []
     records = []
 
-    def append(begin, end, task, category, path, issuer, offsets, size, op, stage=None):
+    def append(begin, end, task, category, path, issuer, offsets, size, op, semantic=None):
         if category not in categories:
             categories.append(category)
-        records.append([end, begin, task, categories.index(category), *path, *issuer, *offsets, size, op, stage])
+        records.append([end, begin, task, categories.index(category), *path, *issuer, *offsets, size, op, semantic])
 
     windows = [(item["core_id"], item) for item in layout["cores"]]
     windows.append((GLOBAL, layout["global_kv"]))
@@ -70,6 +70,11 @@ def replay_data(run, trace, core_count):
             first = (start, args["task_id"], args["core_id"], args["pe_id"])
             inline_starts[layer] = min(first, inline_starts.get(layer, first))
         elif category == "qwen.transfer":
+            semantic = [args["layer"], args["stage"]]
+            if "encoding" in args and "fragment_bytes" in args:
+                semantic.append([args["encoding"], args["fragment_bytes"]])
+            if "logical_shards" in args:
+                semantic.append([args["logical_shards"], args["activation_rows"]])
             append(
                 start,
                 start + round(event["dur"] * 1000),
@@ -80,7 +85,7 @@ def replay_data(run, trace, core_count):
                 (args["source_offset"], args["destination_offset"]),
                 args["payload_bytes"],
                 args["operation"],
-                [args["layer"], args["stage"]],
+                semantic,
             )
         elif category == "wse.calendar.sync":
             core, pe = lanes[event["tid"]]
