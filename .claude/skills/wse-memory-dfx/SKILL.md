@@ -29,7 +29,7 @@ python -m "$module.memory_replay" --run "$run" --output "$view" &&
 
 ## Capture Qwen decode
 
-For a fresh checkout, install the model dependencies and build the WSE simulation target. Use Python 3.10 or later and a C++ toolchain. If the checkout already has a working wsesim environment, activate it and go directly to the capture command.
+For a fresh checkout, install the model dependencies and build the WSE simulation target. Use Python 3.10 or later and the [wsesim toolchain](../../../src/wse/docs/README.md). If the checkout already has a working wsesim environment, activate it and go directly to the capture command.
 
 ```bash
 python3 -m venv --system-site-packages .venv
@@ -39,6 +39,8 @@ python -m pip install "torch>=2.3" "transformers==5.12.1" safetensors numpy
 SIMPLER_BUILD_RUNTIMES=host_build_graph python -m pip install \
   --no-build-isolation --config-settings=build.targets=build_package_wsesim -e .
 ```
+
+After switching commits, an editable install may fail with `_task_interface was built from … but this source tree is at …`. Run the WSE build command above again in the same virtual environment before capturing.
 
 Set `model` to the original BF16 checkpoint directory with `config.json`, tokenizer files and the weight files listed by `model.safetensors.index.json`. The example uses 36 cores with four PEs each. Reuse a reference cache from that checkpoint for both inputs. Use a fresh output directory for each capture.
 
