@@ -10,7 +10,54 @@
 """Static owners of Qwen output projection tiles and context packets."""
 
 OUTPUT_COLUMN_CUTS = (0, 592, 1184, 1776, 2048)
+QKV_COLUMN_CUTS = (0, 888, 2048)
 CONTEXT_HEAD_COLUMNS = 256
+
+
+def context_segments(cuts, head, word):
+    """Return column and byte ranges for the records published by one Context head."""
+    begin = head * CONTEXT_HEAD_COLUMNS
+    return packed_columns(cuts, begin, begin + CONTEXT_HEAD_COLUMNS, word)
+
+
+def packed_columns(cuts, begin, end, word):
+    bounds = [begin, *(cut for cut in cuts if begin < cut < end), end]
+    sizes = (word,) if len(bounds) == 2 else (word & 0xFFFF, word >> 16)
+    segments = []
+    offset = 0
+    for first, last, size in zip(bounds[:-1], bounds[1:], sizes, strict=True):
+        columns = last - first
+        if not 2 + columns * 11 // 8 <= size <= 1 + 2 * columns:
+            return ()
+        segments.append((first, last, offset, size))
+        offset += size
+    return tuple(segments)
+
+
+def qkv_columns(rank, cuts):
+    return cuts[:2] if rank % 2 else cuts[1:]
+
+
+def qkv_input_span(rank, lane, cuts, pes):
+    width = cuts[-1] // pes
+    first, end = qkv_columns(rank, cuts)
+    begin, stop = max(first, lane * width), min(end, (lane + 1) * width)
+    return (begin, stop) if begin < stop else ()
+
+
+def output_residual_refetches(root, cores, lane, pes, qkv_cuts, output_cuts):
+    if not qkv_cuts:
+        return {}
+    target = attention_lane_core(root, cores, lane, pes, output_cuts)
+    width = qkv_cuts[-1] // pes
+    rows = width // pes
+    ranges = {}
+    for pe in range(pes):
+        begin = lane * width + pe * rows
+        end = min(begin + rows, qkv_cuts[1])
+        if begin < end:
+            ranges[target, pe] = begin, end
+    return ranges
 
 
 def output_core(root, cores, group, lane, pes):
@@ -29,3 +76,44 @@ def context_readers(cuts, head, root, cores, pes):
         if begin < (head + 1) * width and end > head * width
         for lane in range(pes)
     }
+
+
+def output_carry_pes(manifest, pes):
+    return manifest.get("output_carry_pes") or (1 if manifest.get("output_pe_carry") else pes)
+
+
+def output_packet_pes(rank, pes, down_columns, output_columns, carry_pes):
+    if rank % 2:
+        return 0 if down_columns and rank >= 24 else pes
+    if not output_columns:
+        return pes
+    return carry_pes if rank < 24 and carry_pes > 1 else 0
+
+
+def output_carry_bytes(word, group_pes):
+    lane_bytes = 256
+    if group_pes == 4:
+        return lane_bytes * group_pes if word == 1 else None
+    if group_pes == 1:
+        return word if 178 <= word <= lane_bytes else None
+    if group_pes == 2:
+        raw_bytes = lane_bytes * group_pes
+        prefix, size = divmod(word, 1 << 16)
+        if word == raw_bytes or (
+            size < raw_bytes and 178 <= prefix <= lane_bytes and 178 <= size - prefix <= lane_bytes
+        ):
+            return size
+    return None
+
+
+def down_carry_interval(word, pes, packed):
+    """Return the relative scratch offset and payload bytes of a Down carry."""
+    fragment_bytes = 256
+    raw_bytes = fragment_bytes * pes
+    if not packed:
+        return (0, raw_bytes) if word == 1 else None
+    fragments = tuple(((word >> (8 * pe)) & 0xFF) + 1 for pe in range(pes))
+    if not 0 <= word < 1 << (8 * pes) or not all(178 <= size <= fragment_bytes for size in fragments):
+        return None
+    size = sum(fragments)
+    return (0 if size == raw_bytes else raw_bytes + pes * (fragment_bytes + 2)), size

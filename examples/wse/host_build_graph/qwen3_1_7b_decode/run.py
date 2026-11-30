@@ -47,6 +47,7 @@ from .deployment import (
     root_core,
     upload_weights,
 )
+from .output_projection import QKV_COLUMN_CUTS
 
 SYNC_BYTES = LAYERS * SYNC_ROLES * CORES * 4 * 4
 KERNELS = Path(__file__).resolve().parent / "kernels"
@@ -373,6 +374,7 @@ def run(options):
                 "ffn_stream": options.layer is None,
                 "down_column_groups": len(layers) > 1,
                 "down_chunk_schedule": len(layers) > 1,
+                "packed_down_carry": len(layers) > 1,
                 "ffn_collectors": [down_collectors(layer) for layer in layers] if len(layers) > 1 else [],
                 "down_column_cuts": [list(cuts) for cuts in meta[0].down_cuts] if len(layers) > 1 else [],
                 "packed_residual": len(layers) > 1,
@@ -380,6 +382,8 @@ def run(options):
                 "shared_attention_rms": len(layers) > 1,
                 "gate_up_early_compute": len(layers) > 1,
                 "head_owned_qkv": len(layers) > 1,
+                "qkv_chunk_schedule": len(layers) > 1,
+                "qkv_column_cuts": QKV_COLUMN_CUTS if len(layers) > 1 else (),
                 "down_within_ffn": True,
                 "hidden_archive_cores": [
                     [hidden_archive_core(layer, lane, len(layers) > 1) for lane in range(4)] for layer in range(LAYERS)
@@ -387,7 +391,8 @@ def run(options):
                 "cross_layer_pipeline": len(layers) > 1,
                 "resident_decoder": len(layers) > 1,
                 "resident_tail": len(layers) > 1,
-                "output_pe_carry": len(layers) > 1,
+                "output_carry_pes": 2 if len(layers) > 1 else 0,
+                "output_context_slices": len(layers) > 1,
                 "output_column_cuts": list(OUTPUT_COLUMN_CUTS) if len(layers) > 1 else [],
                 "hidden_input": "compact_archive_pull",
                 "case": options.case,

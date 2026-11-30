@@ -79,7 +79,7 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 </main>
 <script type="application/json" id="data">__DATA__</script>
 <script>
-const {rows, categories, plan, cores, head_owned_qkv, paired_context, output_column_cuts, output_pe_carry, packed_residual,
+const {rows, categories, plan, cores, head_owned_qkv, qkv_column_cuts, paired_context, output_column_cuts, output_context_slices, output_carry_pes, packed_residual,
        shared_hidden_rms, shared_attention_rms, down_column_groups} =
   JSON.parse(document.getElementById('data').textContent);
 const byId = id => document.getElementById(id);
@@ -91,7 +91,9 @@ const node = endpoint => byId('memory' + (endpoint < 0 ? endpoint : '-' + (endpo
 const format = new Intl.NumberFormat('en-US');
 const hex = offset => '0x' + offset.toString(16);
 const descriptions = {
-  'Context gather': output_column_cuts.length
+  'Context gather': output_context_slices
+    ? 'The output-projection PE reads the packed Context columns used by its core. Heads that span two groups have one record per group.'
+    : output_column_cuts.length
     ? 'The output-projection PE reads one packed head group that intersects its core’s K columns.'
     : paired_context
       ? 'The output-projection PE reads two packed head groups in one contiguous SRAM copy.'
@@ -101,6 +103,8 @@ const descriptions = {
   'QKV gather': head_owned_qkv
     ? 'The attention PE reads the prepared Q1 head into its Local SRAM.'
     : 'The attention PE reads Q/K/V fragments into its Local SRAM.',
+  'QKV BF16 carry': 'The first QKV column group sends accumulated rows for two projections. The second group folds in its local K blocks.',
+  'Output residual refetch': 'The output-projection PE reads only the residual rows outside its Core’s QKV column range.',
   'KV append': 'The issuing PE appends the new K or V row to the Global KV cache.',
   'Down reduction': 'The down projection PE writes its encoded partial sum to the assigned inbox.',
   'FFN activation shard': 'The gate/up core writes its completed activation range into its collector’s assigned interval.',
@@ -108,16 +112,18 @@ const descriptions = {
     ? 'The down projection PE fetches the packed blocks that overlap its core’s assigned input columns.'
     : 'The down projection PE reads one collector’s activation range.',
   'Down BF16 carry': 'The last PE to finish copies 512 accumulated BF16 rows to the next column group.',
-  'Output BF16 carry': output_pe_carry
+  'Output BF16 carry': output_carry_pes === 1
     ? 'This PE passes its 128 accumulated BF16 rows to the matching PE in the next K column group.'
-    : 'The last PE to finish copies 512 accumulated BF16 output rows to the next K column group.',
+    : 'The last PE in the group sends ' + (128 * output_carry_pes) + ' accumulated BF16 rows to the next K column group.',
   'FFN activation fallback': 'The gate/up core stores a raw activation block for later reads.',
   'FFN input fallback read': 'The down projection PE reads a raw activation block from its collector.',
   'FFN output shard': packed_residual
     ? 'The down projection PE sends 128 BF16 residual rows to the hidden lane owner.'
     : 'The down projection PE stores complete, packed residual rows in the layer archive.',
   'FFN output fallback': 'The down projection PE stores a raw residual block for later fallback reads.',
-  'Hidden archive read': shared_hidden_rms
+  'Hidden archive read': qkv_column_cuts.length
+    ? 'The QKV Core reads the packed residual columns used by its local projections. Vocabulary reads complete residual lanes.'
+    : shared_hidden_rms
     ? 'The consumer PE copies its residual lane as soon as it is ready. The shared RMS scale is acquired after this copy.'
     : packed_residual
       ? 'The consumer reads its hidden residual lane and RMS partial in a single transfer.'
@@ -136,7 +142,7 @@ const descriptions = {
   'completion': 'The runtime publishes the completed producer task in calendar SRAM.',
   'predecessor': 'The consumer PE observes the producer’s completion word.',
 };
-const focus = ['QKV gather', 'KV append', 'Context pair contribution', 'Context gather', 'Output BF16 carry',
+const focus = ['QKV gather', 'QKV BF16 carry', 'KV append', 'Context pair contribution', 'Context gather', 'Output BF16 carry', 'Output residual refetch',
   'Attention output shard', 'Attention residual broadcast',
   'Attention archive shard', 'Attention archive read',
   'FFN activation shard', 'FFN input gather', 'Down BF16 carry', 'FFN output shard', 'Hidden archive read', 'Down reduction',
@@ -235,8 +241,17 @@ function rowDetails(record) {
       endpointRange(destination, to, bytes);
     result.push(['Source', endpointRange(source, from, bytes)], ['Destination', target], ['Length', format.format(bytes) + ' B']);
   }
-  if (output_pe_carry && categories[type] === 'Output BF16 carry') {
-    result.push(['Destination PE', String(pe)], ['Encoding', bytes < 256 ? 'Packed BF16' : 'BF16']);
+  if (categories[type] === 'Output BF16 carry') {
+    const first = pe - pe % output_carry_pes;
+    const last = first + output_carry_pes - 1;
+    result.push([first === last ? 'Destination PE' : 'Destination PEs', first === last ? String(first) : first + '–' + last],
+      ['Encoding', bytes < 256 * output_carry_pes ? 'Packed BF16' : 'BF16']);
+  }
+  if (categories[type] === 'Down BF16 carry') {
+    result.push(['Destination PEs', '0–3'], ['Encoding', bytes < 1024 ? 'Packed BF16' : 'BF16']);
+  }
+  if (categories[type] === 'QKV BF16 carry') {
+    result.push(['Destination PEs', '0–3'], ['Encoding', 'BF16']);
   }
   result.push(['Clock', (start / 1e6).toFixed(6) + ' to ' + (end / 1e6).toFixed(6) + ' ms']);
   if (operation === 'upload') result.push(['Interface', 'worker.copy_to()']);

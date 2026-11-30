@@ -15,6 +15,7 @@ from html import escape
 from pathlib import Path
 
 from .communication_report import Communication, read_json
+from .output_projection import output_carry_pes
 
 GLOBAL, HOST, SYNC = -1, -2, -3
 
@@ -125,9 +126,11 @@ def main():
     report = Communication(args.run).result(swimlane)
     data = replay_data(args.run, read_json(swimlane), report["timing"]["cores"])
     data["head_owned_qkv"] = report["manifest"].get("head_owned_qkv", False)
+    data["qkv_column_cuts"] = report["manifest"].get("qkv_column_cuts", ())
     data["paired_context"] = report["manifest"].get("paired_context", False)
     data["output_column_cuts"] = report["manifest"].get("output_column_cuts", ())
-    data["output_pe_carry"] = report["manifest"].get("output_pe_carry", False)
+    data["output_context_slices"] = report["manifest"].get("output_context_slices", False)
+    data["output_carry_pes"] = output_carry_pes(report["manifest"], 4)
     data["packed_residual"] = report["manifest"].get("packed_residual", False)
     data["shared_hidden_rms"] = report["manifest"].get("shared_hidden_rms", False)
     data["shared_attention_rms"] = report["manifest"].get("shared_attention_rms", False)

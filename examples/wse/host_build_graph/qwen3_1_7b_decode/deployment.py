@@ -16,7 +16,7 @@ from contextlib import ExitStack
 import torch
 from safetensors import safe_open
 
-from .output_projection import OUTPUT_COLUMN_CUTS
+from .output_projection import OUTPUT_COLUMN_CUTS, QKV_COLUMN_CUTS
 
 CORES, LAYERS, HIDDEN, HEAD, KV_HEADS, CONTEXT = 36, 28, 2048, 128, 8, 512
 VOCAB = 151936
@@ -25,7 +25,7 @@ ARCHIVE_BYTES_PER_BLOCK = 49
 CONTEXT_ARCHIVE_BYTES_PER_BLOCK = 53
 FFN_ARCHIVE_BYTES_PER_BLOCK = 53
 HIDDEN_ARCHIVE_RANK = 5
-SYNC_ROLES = 26
+SYNC_ROLES = 27
 METADATA_BYTES = 8192
 SCRATCH_OFFSET = 96 << 20
 PHASES = (
@@ -140,7 +140,39 @@ def down_column_cuts(layer):
     return [0, *edges, INTERMEDIATE]
 
 
-def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False):
+def put_qkv_weights(put, weights, attention, head, lane, head_owned_qkv, partitioned):
+    if partitioned:
+        columns = QKV_COLUMN_CUTS[1:] if lane % 2 == 0 else QKV_COLUMN_CUTS[:2]
+        pair = lane // 2 * 2
+        for index in range(pair, pair + 2):
+            field = ("q0", "q1", "k", "v")[index]
+            projection = ("q", "q", "k", "v")[index]
+            row = HEAD * (2 * head + index if index < 2 else head)
+            put(weights, field, attention + f"{projection}_proj.weight", 0, row, row + HEAD, columns)
+        if lane % 2 == 0:
+            norm = "q_norm" if pair == 0 else "k_norm"
+            put(weights, norm, attention + norm + ".weight")
+    elif head_owned_qkv:
+        field = ("q0", "q1", "k", "v")[lane]
+        projection = ("q", "q", "k", "v")[lane]
+        row = HEAD * (2 * head + lane if lane < 2 else head)
+        put(weights, field, attention + f"{projection}_proj.weight", 0, row, row + HEAD)
+        if lane < 3:
+            norm = "q_norm" if lane < 2 else "k_norm"
+            put(weights, norm, attention + norm + ".weight")
+    else:
+        for n in range(2):
+            start = HEAD * (2 * head + n) + 32 * lane
+            put(weights, f"q{n}", attention + "q_proj.weight", 0, start, start + 32)
+        start = HEAD * head + 32 * lane
+        for name in ("k", "v"):
+            put(weights, name, attention + f"{name}_proj.weight", 0, start, start + 32)
+        if lane == 0:
+            for name in ("q_norm", "k_norm"):
+                put(weights, name, attention + f"{name}.weight")
+
+
+def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initial_layer=0):
     meta = Metadata()
     meta.local_base[:] = bases
     cursor = METADATA_BYTES
@@ -180,24 +212,9 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False):
         if role < QKV_CORES:
             head, lane = divmod(role, 4)
             attention = prefix + "self_attn."
-            if head_owned_qkv:
-                field = ("q0", "q1", "k", "v")[lane]
-                projection = ("q", "q", "k", "v")[lane]
-                row = HEAD * (2 * head + lane if lane < 2 else head)
-                put(weights, field, attention + f"{projection}_proj.weight", 0, row, row + HEAD)
-                if lane < 3:
-                    norm = "q_norm" if lane < 2 else "k_norm"
-                    put(weights, norm, attention + norm + ".weight")
-            else:
-                for n in range(2):
-                    start = HEAD * (2 * head + n) + 32 * lane
-                    put(weights, f"q{n}", attention + "q_proj.weight", 0, start, start + 32)
-                start = HEAD * head + 32 * lane
-                for name in ("k", "v"):
-                    put(weights, name, attention + f"{name}_proj.weight", 0, start, start + 32)
-                if lane == 0:
-                    for name in ("q_norm", "k_norm"):
-                        put(weights, name, attention + f"{name}.weight")
+            put_qkv_weights(
+                put, weights, attention, head, lane, head_owned_qkv, head_owned_qkv and layer > initial_layer
+            )
             if role % OUTPUT_RANK_STRIDE == 0:
                 index = role // OUTPUT_RANK_STRIDE
                 group, lane = divmod(index, 4)
@@ -249,7 +266,9 @@ def upload_weights(worker, windows, model, initial_layer=0, *, head_owned_qkv=Fa
             name: stack.enter_context(safe_open(str(model / name), framework="pt")) for name in set(checkpoint.values())
         }
         for core, window in enumerate(windows):
-            local, shards, end = core_layout(core, checkpoint, sources, bases, head_owned_qkv=head_owned_qkv)
+            local, shards, end = core_layout(
+                core, checkpoint, sources, bases, head_owned_qkv=head_owned_qkv, initial_layer=initial_layer
+            )
             if SCRATCH_OFFSET + SCRATCH_BYTES > window.nbytes:
                 raise ValueError(f"scratch exceeds Core {core} application capacity")
             # Each core receives one packed image containing its row-major weight shards.

@@ -24,7 +24,7 @@ constexpr unsigned MAX_FFN = 192;
 constexpr unsigned INTERMEDIATE = 6144;
 constexpr unsigned MAX_VOCAB = 4224;
 constexpr unsigned SYNC_READY_OFFSET = 0;
-constexpr unsigned SYNC_ROLES = 26;
+constexpr unsigned SYNC_ROLES = 27;
 constexpr unsigned SYNC_BYTES = SYNC_READY_OFFSET + LAYERS * SYNC_ROLES * CORES * PES * sizeof(uint32_t);
 constexpr unsigned METADATA_BYTES = 8192;
 constexpr uint64_t SCRATCH_OFFSET = 96ULL << 20;
@@ -40,6 +40,7 @@ constexpr unsigned HIDDEN_ARCHIVE_RANK = 5;
 constexpr unsigned RESIDUAL_LANE_ROWS = HIDDEN / PES;
 constexpr unsigned PROJECTION_CORES_PER_LANE = HIDDEN / PES / OUTPUT_ROWS_PER_CORE;
 constexpr unsigned FFN_COLLECTOR_WIDTH = CORES / PES;
+constexpr unsigned QKV_INPUT_READY = 3;
 constexpr unsigned QKV_PROJECTION_READY = 6;
 constexpr unsigned FFN_SHARD_READY = 11;
 constexpr unsigned FFN_INPUT_READY = 12;
@@ -56,7 +57,9 @@ constexpr unsigned DOWN_CARRY_READY = 22;
 constexpr unsigned HIDDEN_RMS_READY = 23;
 constexpr unsigned ATTENTION_RMS_READY = 24;
 constexpr unsigned OUTPUT_CARRY_READY = 25;
+constexpr unsigned QKV_CARRY_READY = 26;
 constexpr unsigned PROJECTION_ROUND_STEP = 296;
+constexpr unsigned QKV_COLUMN_SPLIT = 3 * PROJECTION_ROUND_STEP;
 constexpr unsigned OUTPUT_COLUMN_CUTS[] = {0, 592, 1184, 1776, HIDDEN};
 constexpr unsigned DOWN_ROUND_STEP = 324;
 constexpr unsigned CANDIDATE_ID_BITS = 18;
@@ -73,6 +76,8 @@ constexpr unsigned DOWN_CHUNK_COMPUTE = DOWN_LOCAL_COMPUTE + 1;
 constexpr unsigned MAX_DOWN_CHUNKS = 5;
 constexpr unsigned GATE_UP_EARLY_COMPUTE = DOWN_CHUNK_COMPUTE + (1u << MAX_DOWN_CHUNKS) - 1;
 constexpr unsigned OUTPUT_COLUMN_COMPUTE = GATE_UP_EARLY_COMPUTE + 1;
+constexpr unsigned QKV_CHUNKS = (HIDDEN + PROJECTION_ROUND_STEP - 1) / PROJECTION_ROUND_STEP;
+constexpr unsigned QKV_CHUNK_COMPUTE = OUTPUT_COLUMN_COMPUTE + 1;
 
 // All offsets are bytes relative to the owning Core's local window.
 struct LayerWeights {
