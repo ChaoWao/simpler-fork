@@ -38,12 +38,30 @@ BF16 bf(float value) {
     return static_cast<BF16>((bits + 0x7fffu + ((bits >> 16) & 1u)) >> 16);
 }
 
+float reduce_dot_lanes(const float (&lanes)[8]) {
+    return ((lanes[0] + lanes[4]) + (lanes[1] + lanes[5])) + ((lanes[2] + lanes[6]) + (lanes[3] + lanes[7]));
+}
+
 float dot(const BF16 *a, const BF16 *b, int n) {
     float lanes[8]{};
     for (int j = 0; j < n; j += 8)
         for (int i = 0; i < 8; ++i)
             lanes[i] = std::fma(fp(a[j + i]), fp(b[j + i]), lanes[i]);
-    return ((lanes[0] + lanes[4]) + (lanes[1] + lanes[5])) + ((lanes[2] + lanes[6]) + (lanes[3] + lanes[7]));
+    return reduce_dot_lanes(lanes);
+}
+
+std::array<float, 2> query_dot_pair(const BF16 *query0, const BF16 *query1, const BF16 *key) {
+    static_assert(HEAD % 8 == 0);
+    float lanes0[8]{}, lanes1[8]{};
+    for (unsigned block = 0; block < HEAD; block += 8) {
+        for (unsigned lane = 0; lane < 8; ++lane) {
+            const unsigned column = block + lane;
+            const float value = fp(key[column]);
+            lanes0[lane] = std::fma(fp(query0[column]), value, lanes0[lane]);
+            lanes1[lane] = std::fma(fp(query1[column]), value, lanes1[lane]);
+        }
+    }
+    return {reduce_dot_lanes(lanes0), reduce_dot_lanes(lanes1)};
 }
 
 void norm(const BF16 *input, const BF16 *gamma, BF16 *out, unsigned n, unsigned begin, unsigned end) {
@@ -377,10 +395,10 @@ struct Run {
         const uint64_t offsets[] = {w.q0, w.q1, w.k, w.v};
         const unsigned pair = quarter / projections * projections;
         const unsigned first_row = pe * rows;
-        gemv::Projection projection[] = {
-            {weight(offsets[pair]) + first_row * width, s.normalized + first, width, s.panel[pe], nullptr},
-            {weight(offsets[pair + 1]) + first_row * width, s.normalized + first, width, s.panel[pe], nullptr}
-        };
+        gemv::PairedProjection projection(
+            {weight(offsets[pair]) + first_row * width, weight(offsets[pair + 1]) + first_row * width},
+            s.normalized + first, width, s.panel[pe], nullptr
+        );
         auto *partials = temporary_partial_sums(s);
         while (pending) {
             acquired |= acquire_projection_inputs(QKV_INPUT_READY, needed & ~acquired, false);
@@ -394,14 +412,14 @@ struct Run {
                 continue;
             }
             const auto begin = qwen_trace::begin();
-            for (unsigned p = 0; p < projections; ++p) {
-                unsigned boundary = 1;
-                for (unsigned mask = batch; mask; mask &= mask - 1) {
-                    const unsigned chunk = __builtin_ctz(mask), col = chunk * PROJECTION_ROUND_STEP - first;
-                    auto *sum = partials + (p * QKV_CHUNKS + chunk) * rows;
-                    std::fill_n(sum, rows, 0.f);
-                    projection[p].accumulate(col, std::min(col + PROJECTION_ROUND_STEP, width), boundary, sum);
-                }
+            unsigned boundary = 1;
+            for (unsigned mask = batch; mask; mask &= mask - 1) {
+                const unsigned chunk = __builtin_ctz(mask), col = chunk * PROJECTION_ROUND_STEP - first;
+                auto *sum = partials + chunk * rows;
+                auto *other = sum + QKV_CHUNKS * rows;
+                std::fill_n(sum, rows, 0.f);
+                std::fill_n(other, rows, 0.f);
+                projection.accumulate(col, std::min(col + PROJECTION_ROUND_STEP, width), boundary, {sum, other});
             }
             qwen_trace::stage(begin, layer, QKV_CHUNK_COMPUTE + batch - 1, core, pe);
             pending &= ~batch;
@@ -494,8 +512,9 @@ struct Run {
     }
     void scores(Scratch &s, bool prefetched) const {
         attention_rows(s, false, prefetched, [&](unsigned token_index, const BF16 *key) {
-            for (unsigned h = 0; h < 2; ++h)
-                s.scores[h][token_index] = fp(bf(fp(bf(dot(s.prepared[h], key, HEAD))) * (1.f / std::sqrt(128.f))));
+            const auto pair = query_dot_pair(s.prepared[0], s.prepared[1], key);
+            for (unsigned h = 0; h < pair.size(); ++h)
+                s.scores[h][token_index] = fp(bf(fp(bf(pair[h])) * (1.f / std::sqrt(128.f))));
         });
     }
     unsigned first_softmax_pe() const { return (layer + group) % PES; }
@@ -527,13 +546,18 @@ struct Run {
             }
             std::fill_n(s.weighted[pe][h], HEAD, 0.f);
         }
+        auto &weighted = s.weighted[pe];
         attention_rows(s, true, prefetched, [&](unsigned token_index, const BF16 *value) {
+            float probability[2];
             for (unsigned h = 0; h < 2; ++h) {
                 const float score = s.scores[h][token_index];
                 const float numerator = CachedExponents ? score : std::exp(score - maximum[h]);
-                const float p = fp(bf(numerator / denominator[h]));
-                for (unsigned j = 0; j < HEAD; ++j)
-                    s.weighted[pe][h][j] += p * fp(value[j]);
+                probability[h] = fp(bf(numerator / denominator[h]));
+            }
+            for (unsigned column = 0; column < HEAD; ++column) {
+                const float x = fp(value[column]);
+                weighted[0][column] += probability[0] * x;
+                weighted[1][column] += probability[1] * x;
             }
         });
     }
@@ -768,6 +792,23 @@ struct Run {
     static constexpr unsigned CARRY_LENGTH_BITS = 16;
     static constexpr unsigned CARRY_LENGTH_MASK = (1u << CARRY_LENGTH_BITS) - 1;
     static constexpr unsigned FRAGMENT_STRIDE = OUTPUT_CARRY_ROWS + 1;
+    static constexpr unsigned TAIL_CARRY_BITS = 10;
+    static constexpr unsigned TAIL_FRAGMENT_BITS = 9;
+    static constexpr unsigned TAIL_CARRY_MASK = (1u << TAIL_CARRY_BITS) - 1;
+    static constexpr unsigned TAIL_FRAGMENT_MASK = (1u << TAIL_FRAGMENT_BITS) - 1;
+    static constexpr unsigned OUTPUT_TAIL_PREFIX_BYTES = (OUTPUT_TAIL_ROWS - OUTPUT_CARRY_ROWS) * sizeof(BF16);
+    static_assert(
+        OUTPUT_TAIL_LANE == 1 && OUTPUT_TAIL_ROWS > OUTPUT_CARRY_ROWS &&
+        OUTPUT_TAIL_ROWS < OUTPUT_CARRY_ROWS * OUTPUT_CARRY_PES
+    );
+    static_assert(OUTPUT_CONTEXT_RANKS[(PES - 2) * PES + OUTPUT_TAIL_LANE] % 2 == 0);
+    static_assert(
+        OUTPUT_CONTEXT_RANKS[(PES - 1) * PES] % 2 == 1 && OUTPUT_CONTEXT_RANKS[(PES - 1) * PES + 1] % 2 == 1 &&
+        OUTPUT_CONTEXT_RANKS[(PES - 1) * PES + 2] % 2 == 0 && OUTPUT_CONTEXT_RANKS[(PES - 1) * PES + 3] % 2 == 0
+    );
+    static_assert(OUTPUT_PAIR_BYTES <= TAIL_CARRY_MASK && OUTPUT_CARRY_BYTES <= TAIL_FRAGMENT_MASK);
+    static_assert(sizeof(Scratch::output_tail_packet) >= OUTPUT_PAIR_BYTES + OUTPUT_TAIL_ROWS * sizeof(BF16));
+    static_assert(sizeof(Scratch::output_tail_packet) <= sizeof(Scratch::hidden_packet) / PES);
     static_assert(PES % OUTPUT_CARRY_PES == 0 && OUTPUT_PAIR_BYTES <= CARRY_LENGTH_MASK);
     static_assert(2 * HEAD * PES + 2 * RESIDUAL_LANE_ROWS <= HIDDEN);
     static_assert(PES * (FRAGMENT_STRIDE + 1) <= INTERMEDIATE);
@@ -782,24 +823,54 @@ struct Run {
     }
     static BF16 *output_fragment_lengths(Scratch &s) { return s.ffn_input + PES * FRAGMENT_STRIDE; }
 
-    void receive_output_carry(Scratch &s, unsigned first) const {
+    static void pack_output_tail(Scratch &s) {
+        auto *payload = s.output_tail_packet + sizeof(uint16_t);
+        const auto *residual = s.hidden + QKV_COLUMN_SPLIT;
+        std::memcpy(payload, residual, OUTPUT_TAIL_PREFIX_BYTES);
+        auto *record = payload + OUTPUT_TAIL_PREFIX_BYTES;
+        residual += OUTPUT_TAIL_ROWS - OUTPUT_CARRY_ROWS;
+        const unsigned size = hidden_packet::encode_stream<OUTPUT_CARRY_ROWS>(residual, record);
+        if (size >= OUTPUT_CARRY_BYTES) std::memcpy(record, residual, OUTPUT_CARRY_BYTES);
+        const uint16_t bytes = OUTPUT_TAIL_PREFIX_BYTES + std::min(size, OUTPUT_CARRY_BYTES);
+        std::memcpy(s.output_tail_packet, &bytes, sizeof(bytes));
+    }
+    static void receive_output_tail(Scratch &s, const uint8_t *packet, unsigned size, unsigned member) {
+        if (size <= OUTPUT_TAIL_PREFIX_BYTES || size > OUTPUT_TAIL_PREFIX_BYTES + OUTPUT_CARRY_BYTES)
+            throw std::logic_error("Invalid Qwen output residual payload");
+        auto *out = s.hidden + QKV_COLUMN_SPLIT;
+        if (member == 0) {
+            std::memcpy(out, packet, OUTPUT_TAIL_PREFIX_BYTES);
+            return;
+        }
+        out += OUTPUT_TAIL_ROWS - OUTPUT_CARRY_ROWS;
+        packet += OUTPUT_TAIL_PREFIX_BYTES;
+        const unsigned fragment = size - OUTPUT_TAIL_PREFIX_BYTES;
+        if (fragment == OUTPUT_CARRY_BYTES) std::memcpy(out, packet, fragment);
+        else if (hidden_packet::decode_stream<OUTPUT_CARRY_ROWS>(packet, fragment, out) != fragment)
+            throw std::logic_error("Invalid Qwen output residual record");
+    }
+    void receive_output_carry(Scratch &s, unsigned first, bool has_tail) const {
         const unsigned pair = pe / OUTPUT_CARRY_PES, member = pe % OUTPUT_CARRY_PES;
         const unsigned ready = wait_shards(ready_slot(OUTPUT_CARRY_READY) + pair, 1);
-        const unsigned bytes = ready & CARRY_LENGTH_MASK, prefix = ready >> CARRY_LENGTH_BITS;
-        if (ready == OUTPUT_PAIR_BYTES) return;
-        if (bytes >= OUTPUT_PAIR_BYTES || !prefix || prefix > OUTPUT_CARRY_BYTES || bytes <= prefix ||
+        if (!has_tail && ready == OUTPUT_PAIR_BYTES) return;
+        const unsigned bytes = ready & (has_tail ? TAIL_CARRY_MASK : CARRY_LENGTH_MASK);
+        const unsigned prefix = has_tail ? (ready >> TAIL_CARRY_BITS) & TAIL_FRAGMENT_MASK : ready >> CARRY_LENGTH_BITS;
+        if (bytes > OUTPUT_PAIR_BYTES || !prefix || prefix > OUTPUT_CARRY_BYTES || bytes <= prefix ||
             bytes - prefix > OUTPUT_CARRY_BYTES)
             throw std::logic_error("Invalid Qwen output carry lengths");
         const unsigned fragment_bytes = member ? bytes - prefix : prefix;
-        const auto *packet = packed_output_carry(s, first - member * OUTPUT_CARRY_ROWS) + (member ? prefix : 0);
+        const auto *packet =
+            has_tail ? s.output_tail_packet : packed_output_carry(s, first - member * OUTPUT_CARRY_ROWS);
+        const auto *fragment = packet + (member ? prefix : 0);
         auto *carry = output_carry(s) + first;
         if (fragment_bytes == OUTPUT_CARRY_BYTES) {
-            std::memcpy(carry, packet, fragment_bytes);
-        } else if (hidden_packet::decode_stream<OUTPUT_CARRY_ROWS>(packet, fragment_bytes, carry) != fragment_bytes) {
+            std::memcpy(carry, fragment, fragment_bytes);
+        } else if (hidden_packet::decode_stream<OUTPUT_CARRY_ROWS>(fragment, fragment_bytes, carry) != fragment_bytes) {
             throw std::logic_error("Invalid Qwen output carry record");
         }
+        if (has_tail) receive_output_tail(s, packet + bytes, ready >> (TAIL_CARRY_BITS + TAIL_FRAGMENT_BITS), member);
     }
-    void send_output_carry(Scratch &s, unsigned dst, unsigned first) const {
+    void send_output_carry(Scratch &s, unsigned dst, unsigned first, bool has_tail) const {
         const unsigned pair = pe / OUTPUT_CARRY_PES, first_pe = pair * OUTPUT_CARRY_PES;
         auto *lengths = output_fragment_lengths(s);
         lengths[pe] = std::min(
@@ -812,7 +883,7 @@ struct Run {
         auto &target = scratch(dst);
         const unsigned first_row = first_pe * OUTPUT_CARRY_ROWS;
         const unsigned prefix = lengths[first_pe], bytes = prefix + lengths[first_pe + 1];
-        if (bytes == OUTPUT_PAIR_BYTES) {
+        if (!has_tail && bytes == OUTPUT_PAIR_BYTES) {
             move(core, output_carry(s) + first_row, dst, output_carry(target) + first_row, bytes);
             store_ready(slot_on(OUTPUT_CARRY_READY, dst, pair), bytes);
         } else {
@@ -824,8 +895,20 @@ struct Run {
                                            static_cast<const void *>(output_fragment(s, member));
                 std::memcpy(packet + (member == first_pe ? 0 : prefix), fragment, n);
             }
-            move(core, packet, dst, packed_output_carry(target, first_row), bytes);
-            store_ready(slot_on(OUTPUT_CARRY_READY, dst, pair), bytes | (prefix << CARRY_LENGTH_BITS));
+            if (has_tail) {
+                uint16_t tail;
+                std::memcpy(&tail, s.output_tail_packet, sizeof(tail));
+                if (tail <= OUTPUT_TAIL_PREFIX_BYTES || tail > OUTPUT_TAIL_PREFIX_BYTES + OUTPUT_CARRY_BYTES)
+                    throw std::logic_error("Invalid packed Qwen output residual");
+                std::memcpy(packet + bytes, s.output_tail_packet + sizeof(tail), tail);
+                move(core, packet, dst, target.output_tail_packet, bytes + tail);
+                const unsigned word =
+                    bytes | (prefix << TAIL_CARRY_BITS) | (unsigned(tail) << (TAIL_CARRY_BITS + TAIL_FRAGMENT_BITS));
+                store_ready(slot_on(OUTPUT_CARRY_READY, dst, pair), word);
+            } else {
+                move(core, packet, dst, packed_output_carry(target, first_row), bytes);
+                store_ready(slot_on(OUTPUT_CARRY_READY, dst, pair), bytes | (prefix << CARRY_LENGTH_BITS));
+            }
         }
         clear_slot(ready);
     }
@@ -883,8 +966,13 @@ struct Run {
             }
         }
 
+        const bool tail_pair = column_qkv() && row_lane == OUTPUT_TAIL_LANE && pe >= PES - OUTPUT_CARRY_PES;
+        const bool sends_tail = tail_pair && column_group == PES - 2;
+        const bool receives_tail = tail_pair && column_group == PES - 1;
+        // QKV has acquired the residual lane. The pair publishes the suffix with its carry.
+        if (sends_tail && pe == PES - 1) pack_output_tail(s);
         auto *carry = output_carry(s) + first;
-        if (column_group) receive_output_carry(s, first);
+        if (column_group) receive_output_carry(s, first, receives_tail);
         else std::fill_n(carry, rows, BF16{0});
         for (unsigned chunk = 0; chunk < chunks; ++chunk)
             for (unsigned row = 0; row < rows; ++row)
@@ -892,19 +980,9 @@ struct Run {
 
         if (column_group + 1 < PES) {
             const unsigned dst = group_core(output_rank(column_group + 1, row_lane, column_qkv()));
-            send_output_carry(s, dst, first);
+            send_output_carry(s, dst, first, sends_tail);
         } else {
             const unsigned out = row_lane * RESIDUAL_LANE_ROWS + first;
-            const unsigned low = rank % 2 ? std::max(out, QKV_COLUMN_SPLIT) : out;
-            const unsigned high = rank % 2 ? out + rows : std::min(out + rows, QKV_COLUMN_SPLIT);
-            if (column_qkv() && low < high) {
-                const unsigned from = hidden_archive_core(layer - 1, row_lane);
-                wait_shards(hidden_slot(layer - 1, row_lane), PES + 1);
-                move(
-                    from, scratch(from).hidden_fallback[layer - 1] + low, core, s.hidden + low,
-                    (high - low) * sizeof(BF16)
-                );
-            }
             for (unsigned row = 0; row < rows; ++row)
                 s.attention_fallback[out + row] = bf(fp(s.hidden[out + row]) + fp(carry[row]));
             const unsigned slot = attention_slot(row_lane);
@@ -1704,13 +1782,15 @@ struct Run {
         static_assert(2 * ((MAX_FFN + stride - 1) / stride) * block <= MAX_VOCAB / PES);
         const auto begin = qwen_trace::begin();
         for (unsigned row = gate_up_first_row(); row < w.ffn_width; row += stride) {
-            for (const auto offset : {w.gate, w.up}) {
-                gemv::Projection projection(weight(offset) + row * HIDDEN, s.normalized, HIDDEN, s.panel[pe], nullptr);
-                unsigned boundary = 1;
-                std::fill_n(partial, block, 0.f);
-                projection.accumulate(col, std::min(col + PROJECTION_ROUND_STEP, HIDDEN), boundary, partial);
-                partial += block;
-            }
+            gemv::PairedProjection projection(
+                {weight(w.gate) + row * HIDDEN, weight(w.up) + row * HIDDEN}, s.normalized, HIDDEN, s.panel[pe], nullptr
+            );
+            unsigned boundary = 1;
+            std::fill_n(partial, 2 * block, 0.f);
+            projection.accumulate(
+                col, std::min(col + PROJECTION_ROUND_STEP, HIDDEN), boundary, {partial, partial + block}
+            );
+            partial += 2 * block;
         }
         qwen_trace::stage(begin, layer, GATE_UP_EARLY_COMPUTE, core, pe);
         return temporary_partial_sums(s);
@@ -1799,20 +1879,20 @@ struct Run {
         Scratch &s, unsigned col0, unsigned width, unsigned blocks, unsigned chunks, unsigned batch, float *partials
     ) const {
         constexpr unsigned rows = OUTPUT_ROWS_PER_PE;
-        const uint64_t offsets[] = {w.gate, w.up};
         const auto begin = qwen_trace::begin();
         for (unsigned block = pe; block < blocks; block += PES) {
-            for (unsigned p = 0; p < 2; ++p) {
-                gemv::Projection proj{
-                    weight(offsets[p]) + block * rows * width, s.normalized + col0, width, s.panel[pe], nullptr
-                };
-                unsigned boundary = 1;
-                for (unsigned mask = batch; mask; mask &= mask - 1) {
-                    const unsigned chunk = __builtin_ctz(mask), col = chunk * PROJECTION_ROUND_STEP;
-                    auto *sum = partials + ((block / PES * 2 + p) * chunks + chunk) * rows;
-                    std::fill_n(sum, rows, 0.f);
-                    proj.accumulate(col, std::min(col + PROJECTION_ROUND_STEP, width), boundary, sum);
-                }
+            gemv::PairedProjection projection(
+                {weight(w.gate) + block * rows * width, weight(w.up) + block * rows * width}, s.normalized + col0,
+                width, s.panel[pe], nullptr
+            );
+            unsigned boundary = 1;
+            for (unsigned mask = batch; mask; mask &= mask - 1) {
+                const unsigned chunk = __builtin_ctz(mask), col = chunk * PROJECTION_ROUND_STEP;
+                auto *sum = partials + (block / PES * 2 * chunks + chunk) * rows;
+                auto *up = sum + chunks * rows;
+                std::fill_n(sum, rows, 0.f);
+                std::fill_n(up, rows, 0.f);
+                projection.accumulate(col, std::min(col + PROJECTION_ROUND_STEP, width), boundary, {sum, up});
             }
         }
         qwen_trace::stage(begin, layer, GATE_CHUNK_COMPUTE + batch - 1, core, pe);

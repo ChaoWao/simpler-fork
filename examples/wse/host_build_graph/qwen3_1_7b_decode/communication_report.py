@@ -37,6 +37,7 @@ from .gate_projection import (
 )
 from .output_projection import (
     CONTEXT_HEAD_COLUMNS,
+    OUTPUT_TAIL_COLUMNS,
     attention_lane_core,
     context_readers,
     context_segments,
@@ -47,6 +48,8 @@ from .output_projection import (
     output_packet_pes,
     output_placements,
     output_residual_refetches,
+    output_tail_carry_parts,
+    output_tail_route,
     packed_columns,
     qkv_carry_sizes,
     qkv_columns,
@@ -826,6 +829,10 @@ class Communication:
         return field["offset"] + field["bytes"] - size, size
 
     def is_output_carry(self, target, size):
+        if self.manifest.get("output_tail_carry"):
+            packet = self.scratch["output_tail_packet"]
+            if target == packet["offset"] and 0 < size <= packet["bytes"]:
+                return True
         offset, total = self.output_carry_interval()
         if self.output_carry_pes == self.pes:
             return (target, size) == (offset, total)
@@ -1289,6 +1296,9 @@ class Communication:
         ):
             valid = context_paths.pop(route, None)
             require(valid is not None and valid[0] <= begin <= end <= valid[1], "Invalid output projection copy")
+            residual = self.output_tail_copies.pop(route, None)
+            if residual is not None:
+                details.update(residual_bytes=residual, residual_columns=list(OUTPUT_TAIL_COLUMNS))
             if group == "Context gather" and end < self.last_context_release[layer]:
                 self.sync["early_context_copies"] += 1
         if group == "Context gather" and "context_packet_bytes" in self.manifest:
@@ -2530,7 +2540,7 @@ class Communication:
             return {}
         source = output_core(root, self.deployed_cores, group - 1, lane, self.pes, self.output_layer_ranks(layer))
         if self.output_carry_pes < self.pes:
-            return self.partial_output_carry_sync(words, layer, source, core)
+            return self.partial_output_carry_sync(words, layer, source, core, group, lane)
         pe, assembled, reset = self.packet_uploads[layer, source]
         rows = words.pop((layer, 25, core, 0), [])
         _, reads, ready = self.counted_word(rows, {(source, pe)}, {(core, p) for p in range(self.pes)}, (core, 0))
@@ -2541,7 +2551,7 @@ class Communication:
         )
         return self.record_output_carry_waits(layer, source, pe, reads, ready, size)
 
-    def partial_output_carry_sync(self, words, layer, source, target):
+    def partial_output_carry_sync(self, words, layer, source, target, group, lane):
         offset, total = self.output_carry_interval()
         carry_pes = self.output_carry_pes
         width = total // self.pes * carry_pes
@@ -2559,7 +2569,20 @@ class Communication:
                 author, assembled, source_clear = self.output_pair_uploads[layer, source, slot]
                 require(issuer == author and end_compute <= assembled <= ready <= source_clear, "Output pair release")
                 end_compute = assembled
-            size = output_carry_bytes(word, carry_pes)
+            has_tail = self.manifest.get("output_tail_carry") and output_tail_route(layer, group, lane, slot, self.pes)
+            tail_bytes = 0
+            if has_tail:
+                parts = output_tail_carry_parts(word)
+                require(parts, "Invalid output residual carry lengths")
+                carry_bytes, tail_bytes = parts
+                size = carry_bytes + tail_bytes
+                require(
+                    self.hidden_acquires[layer, source, lane] <= end_compute, "Output carry reforwards unready data"
+                )
+            else:
+                size = output_carry_bytes(word, carry_pes)
+                if size is None:
+                    raise ValueError("Invalid partial output carry length")
             require(
                 sender == source
                 and issuer in members
@@ -2567,20 +2590,23 @@ class Communication:
                 and len(reads) == carry_pes
                 and {r[2:4] for r in reads} == {(target, pe) for pe in members}
                 and end_compute <= ready <= reset[0]
-                and all(ready <= r[1] <= reset[0] and r[6] == word for r in reads)
-                and size is not None,
+                and all(ready <= r[1] <= reset[0] and r[6] == word for r in reads),
                 "Invalid partial output carry",
             )
             dst = offset + slot * width
             src = dst
-            if size < width:
+            if has_tail:
+                dst = self.scratch["output_tail_packet"]["offset"]
+                src = packet["offset"] + issuer * (packet["bytes"] // self.pes)
+            elif size < width:
                 dst -= total
                 src = packet["offset"] + issuer * (packet["bytes"] // self.pes)
-                self.sync["packed_output_carries"] += 1
-            self.output_routes[layer, "Output BF16 carry", source, issuer, source, src, target, dst, size] = (
-                end_compute,
-                ready,
-            )
+            self.sync["packed_output_carries"] += size - tail_bytes < width
+            route = layer, "Output BF16 carry", source, issuer, source, src, target, dst, size
+            self.output_routes[route] = end_compute, ready
+            if has_tail:
+                self.output_tail_copies[route] = tail_bytes
+                self.sync["output_carries_with_residual"] += 1
             waits.update(self.record_output_carry_waits(layer, source, issuer, reads, ready, size))
         return waits
 
@@ -2902,7 +2928,7 @@ class Communication:
         writes, reads, last = self.residual_lane_word(
             recorded, writers, readers, (root, lane), ("hidden", layer - 1, lane)
         )
-        if self.qkv_cuts:
+        if self.qkv_cuts and not self.manifest.get("output_tail_carry"):
             self.residual_refetch_sync(layer, lane, recorded, last)
         for begin, _, core, pe, _, _, _ in writes:
             self.hidden_releases[layer - 1, core, pe] = begin
@@ -2926,6 +2952,7 @@ class Communication:
         return last
 
     def cross_layer_sync(self, words, input_publications, signals, roles):
+        self.output_tail_copies = {}
         if not self.cross_layer:
             return
         last_lane_release = {}

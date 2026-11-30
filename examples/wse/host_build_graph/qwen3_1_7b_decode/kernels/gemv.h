@@ -12,20 +12,25 @@
 #include "layout.h"
 #include <pto/pto-inst.hpp>
 #include <algorithm>
+#include <array>
 #include <cstring>
 namespace qwen::gemv {
-constexpr unsigned TILE_COUNT = 7;
+constexpr unsigned TILE_COUNT = 8;
 constexpr unsigned L1_BYTES = 2 * (32 * 128 + 128 * 16) * sizeof(BF16);
 constexpr unsigned LEFT_BYTES = 32 * 128 * sizeof(BF16);
 constexpr unsigned RIGHT_BYTES = 128 * 16 * sizeof(BF16);
-constexpr unsigned ACC_BYTES = 32 * 16 * sizeof(float);
+constexpr unsigned ACC_SLOT_BYTES = 32 * 16 * sizeof(float);
+constexpr unsigned ACC_BYTES = 2 * ACC_SLOT_BYTES;
 static_assert(PES * TILE_COUNT <= 256 && PES * (L1_BYTES + LEFT_BYTES + RIGHT_BYTES + ACC_BYTES) <= 2 * (1 << 20));
 static_assert(L1_BYTES <= 512 * 1024 && LEFT_BYTES <= 64 * 1024 && RIGHT_BYTES <= 64 * 1024 && ACC_BYTES <= 256 * 1024);
 using Acc = pto::TileAcc<float, 32, 16, 32, 1>;
 
+inline void assign_acc(Acc &acc, unsigned slot) { pto::TASSIGN(acc, slot * ACC_SLOT_BYTES); }
+
+template <unsigned Outputs>
 inline void update(
-    Scratch::Panel &panel, const BF16 *w, const BF16 *x, unsigned leading, unsigned k, unsigned index, bool fresh,
-    Acc &acc
+    Scratch::Panel &panel, const std::array<const BF16 *, Outputs> &weights, const BF16 *x, unsigned column,
+    unsigned leading, unsigned k, unsigned index, bool fresh, std::array<Acc, Outputs> &acc
 ) {
     using namespace pto;
     using B = bfloat16_t;
@@ -40,8 +45,6 @@ inline void update(
     using XSrc = GlobalTensor<B, XS, Stride<128 * 16, 128 * 16, 128 * 16, 16, 1>>;
     // Each input row is copied only through its live extent. The column vector is
     // physically aligned to 16 BF16 lanes and has exactly one valid column.
-    for (unsigned row = 0; row < 32; ++row)
-        std::memcpy(panel.weights[row], w + row * leading, k * sizeof(BF16));
     for (unsigned j = 0; j < k; ++j)
         panel.input[j][0] = x[j];
     WSrc source_w(reinterpret_cast<B *>(panel.weights), WS(k));
@@ -55,47 +58,70 @@ inline void update(
     TASSIGN(xm, 16384 + slot * 4096);
     TASSIGN(left, 0);
     TASSIGN(right, 0);
-    TLOAD(wm, source_w);
     TLOAD(xm, source_x);
-    TMOV(left, wm);
     TMOV(right, xm);
-    if (fresh) TMATMUL(acc, left, right);
-    else TMATMUL_ACC(acc, acc, left, right);
+    for (unsigned output = 0; output < Outputs; ++output) {
+        const auto *w = weights[output] + column;
+        for (unsigned row = 0; row < 32; ++row)
+            std::memcpy(panel.weights[row], w + row * leading, k * sizeof(BF16));
+        TLOAD(wm, source_w);
+        TMOV(left, wm);
+        if (fresh) TMATMUL(acc[output], left, right);
+        else TMATMUL_ACC(acc[output], acc[output], left, right);
+    }
 }
 
-struct Projection {
-    const BF16 *weights, *input;
+template <unsigned Outputs>
+struct ProjectionGroup {
+    std::array<const BF16 *, Outputs> weights;
+    const BF16 *input;
     unsigned columns;
     Scratch::Panel (&stage)[2];
     const unsigned *boundaries;
-    Acc acc;
+    std::array<Acc, Outputs> acc;
     unsigned index{};
 
-    Projection(const BF16 *w, const BF16 *x, unsigned k, Scratch::Panel (&panels)[2], const unsigned *cuts) :
+    ProjectionGroup(
+        const std::array<const BF16 *, Outputs> &w, const BF16 *x, unsigned k, Scratch::Panel (&panels)[2],
+        const unsigned *cuts
+    ) :
         weights(w),
         input(x),
         columns(k),
         stage(panels),
         boundaries(cuts) {
-        pto::TASSIGN(acc, 0);
+        static_assert(Outputs <= ACC_BYTES / ACC_SLOT_BYTES);
+        for (unsigned slot = 0; slot < Outputs; ++slot)
+            assign_acc(acc[slot], slot);
     }
 
-    // A K block reduces its shards in column order into an independent FP32 sum.
-    void accumulate(unsigned begin, unsigned end, unsigned &next_boundary, float *sum) {
+    ProjectionGroup(const BF16 *w, const BF16 *x, unsigned k, Scratch::Panel (&panels)[2], const unsigned *cuts) :
+        ProjectionGroup(std::array<const BF16 *, Outputs>{w}, x, k, panels, cuts) {
+        static_assert(Outputs == 1);
+    }
+
+    // Each output accumulates its K shards in the same order and keeps its own FP32 sum.
+    void accumulate(unsigned begin, unsigned end, unsigned &next_boundary, const std::array<float *, Outputs> &sums) {
         while (boundaries && boundaries[next_boundary] <= begin)
             ++next_boundary;
         for (unsigned first_column = begin; first_column < end;) {
             const unsigned last_column = boundaries ? std::min(end, boundaries[next_boundary]) : end;
             for (unsigned offset = first_column; offset < last_column; offset += 128, ++index)
-                update(
-                    stage[index % 2], weights + offset, input + offset, columns, std::min(128u, last_column - offset),
+                update<Outputs>(
+                    stage[index % 2], weights, input + offset, offset, columns, std::min(128u, last_column - offset),
                     index, offset == first_column, acc
                 );
-            for (unsigned n = 0; n < 32; ++n)
-                sum[n] += acc.GetElement(n, 0);
+            for (unsigned output = 0; output < Outputs; ++output)
+                for (unsigned n = 0; n < 32; ++n)
+                    sums[output][n] += acc[output].GetElement(n, 0);
             if (boundaries && last_column == boundaries[next_boundary]) ++next_boundary;
             first_column = last_column;
         }
+    }
+
+    void accumulate(unsigned begin, unsigned end, unsigned &next_boundary, float *sum) {
+        static_assert(Outputs == 1);
+        accumulate(begin, end, next_boundary, std::array<float *, Outputs>{sum});
     }
 
     template <typename Round>
@@ -108,13 +134,16 @@ struct Projection {
             else accumulate(begin, std::min(columns, begin + step), next_boundary, sum);
             for (unsigned n = 0; n < 32; ++n) {
                 prior[n] = round(prior[n] + sum[n]);
-                acc.SetElement(n, 0, prior[n]);
+                acc[0].SetElement(n, 0, prior[n]);
             }
         }
         pto::GlobalTensor<float, pto::Shape<1, 1, 1, 32, 1>, pto::Stride<32, 32, 32, 1, 1>> dst(result);
-        pto::TSTORE(dst, acc);
+        pto::TSTORE(dst, acc[0]);
     }
 };
+
+using Projection = ProjectionGroup<1>;
+using PairedProjection = ProjectionGroup<2>;
 
 template <typename Round>
 inline void project(

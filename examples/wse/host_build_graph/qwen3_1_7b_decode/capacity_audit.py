@@ -51,7 +51,9 @@ from .output_projection import (
     output_packet_pes,
     output_placements,
     output_residual_refetches,
+    output_tail_carry_parts,
     output_tail_ranks,
+    output_tail_route,
     packed_columns,
     qkv_carry_sizes,
     qkv_columns,
@@ -356,6 +358,7 @@ def kernel_layout(layout):
         "Left": "gemv::LEFT_BYTES",
         "Right": "gemv::RIGHT_BYTES",
         "Acc": "gemv::ACC_BYTES",
+        "acc_slot_bytes": "gemv::ACC_SLOT_BYTES",
     }
     # Compile the addresses used by the case's actual TASSIGN calls for both ping-pong slots.
     # Unrecognized addressing expressions fail the audit instead of using an estimated offset.
@@ -365,10 +368,11 @@ def kernel_layout(layout):
         "Unexpected GEMV Tile assignments",
     )
     for tile, expression in assignments:
-        require(re.fullmatch(r"(?:slot|[+*0-9\s])+", expression), "Unknown Tile addressing expression")
-        slots = range(2) if tile in ("wm", "xm") else range(1)
+        require(re.fullmatch(r"(?:ACC_SLOT_BYTES|slot|[+*0-9\s])+", expression), "Unknown Tile addressing expression")
+        slots = range(2) if tile in ("wm", "xm", "acc") else range(1)
         for slot in slots:
-            expressions[f"{tile}{slot}"] = re.sub(r"\bslot\b", str(slot), expression)
+            expression_at_slot = re.sub(r"\bslot\b", str(slot), expression)
+            expressions[f"{tile}{slot}"] = expression_at_slot.replace("ACC_SLOT_BYTES", "gemv::ACC_SLOT_BYTES")
     expressions["w_bytes"] = "sizeof(Scratch::Panel::weights)"
     expressions["x_bytes"] = "sizeof(Scratch::Panel::input)"
     for name in fields:
@@ -407,7 +411,7 @@ def kernel_layout(layout):
         ],
         "Left": [span("left0", "Left", "A")],
         "Right": [span("right0", "Right", "B")],
-        "Acc": [span("acc0", "Acc", "C")],
+        "Acc": [span("acc0", "acc_slot_bytes", "C0"), span("acc1", "acc_slot_bytes", "C1")],
     }
     for bank, spans in banks.items():
         require(intervals(spans, 0, abi[bank], bank) == abi[bank], f"PTO bank use: {bank}")
@@ -704,7 +708,7 @@ def context_lifetimes(slots, layers, cores, pes, roles, output_cuts=(), sliced_c
             )
 
 
-def check_output_carry_word(rows, source, target, members):
+def check_output_carry_word(rows, source, target, members, *, tail=False):
     [release] = [r for r in rows if r[4] and r[5]]
     [clear] = [r for r in rows if r[4] and not r[5]]
     reads = [r for r in rows if not r[4]]
@@ -712,7 +716,11 @@ def check_output_carry_word(rows, source, target, members):
     require(
         release[2] == source
         and release[3] in members
-        and output_carry_bytes(release[5], len(members)) is not None
+        and (
+            bool(output_tail_carry_parts(release[5]))
+            if tail
+            else output_carry_bytes(release[5], len(members)) is not None
+        )
         and clear[2:4] == (target, members.start)
         and len(reads) == len(readers)
         and {r[2:4] for r in reads} == readers
@@ -721,7 +729,7 @@ def check_output_carry_word(rows, source, target, members):
     )
 
 
-def output_carry_lifetimes(slots, layers, cores, pes, roles, carry_pes, placements):
+def output_carry_lifetimes(slots, layers, cores, pes, roles, carry_pes, placements, *, tail_carry=False):
     for layer in range(layers):
         root = (4 * layer + layer % 4) % cores
         for group in range(1, pes):
@@ -732,7 +740,11 @@ def output_carry_lifetimes(slots, layers, cores, pes, roles, carry_pes, placemen
                 base = ((layer * roles + 25) * cores + target) * pes * 4
                 for slot, first in enumerate(range(0, pes, carry_pes)):
                     check_output_carry_word(
-                        slots.pop(base + slot * 4, []), source, target, range(first, first + carry_pes)
+                        slots.pop(base + slot * 4, []),
+                        source,
+                        target,
+                        range(first, first + carry_pes),
+                        tail=tail_carry and output_tail_route(layer, group, lane, slot, pes),
                     )
 
 
@@ -774,8 +786,12 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
                 (root + rank) % cores for rank in range(32) if not qkv_cuts or qkv_input_span(rank, lane, qkv_cuts, pes)
             }
             packet = (owner, lane, readers) if packed_residual else None
-            refetches = output_residual_refetches(
-                root, cores, lane, pes, qkv_cuts, output_cuts, placements[layer] if placements else ()
+            refetches = (
+                {}
+                if manifest.get("output_tail_carry")
+                else output_residual_refetches(
+                    root, cores, lane, pes, qkv_cuts, output_cuts, placements[layer] if placements else ()
+                )
             )
             check(offset, 4, len(readers), packet, refetches.keys(), qkv_cuts)
         for head in range(8):
@@ -794,7 +810,16 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
             slots, layers, cores, pes, roles, output_cuts, manifest.get("output_context_slices", False), placements
         )
     if output_cuts:
-        output_carry_lifetimes(slots, layers, cores, pes, roles, output_carry_pes(manifest, pes), placements)
+        output_carry_lifetimes(
+            slots,
+            layers,
+            cores,
+            pes,
+            roles,
+            output_carry_pes(manifest, pes),
+            placements,
+            tail_carry=manifest.get("output_tail_carry", False),
+        )
     if qkv_cuts:
         qkv_carry_lifetimes(slots, layers, cores, pes, roles)
     if shared_rms:

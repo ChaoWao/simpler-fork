@@ -40,6 +40,8 @@ def transfer_semantic(args):
                 args.get("before_queries_ready", False),
             ]
         )
+    if "residual_bytes" in args:
+        semantic.append([args["residual_columns"], args["residual_bytes"]])
     if "logical_shards" in args:
         semantic.append([args["logical_shards"], args["activation_rows"], args.get("collector_rows")])
     if args.get("direct_ffn_spill"):

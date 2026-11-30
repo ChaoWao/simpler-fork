@@ -73,6 +73,8 @@ constexpr unsigned GATE_MAX_PE_VALUES = 2 * GATE_PAIR_ROWS / PES;
 constexpr unsigned FFN_SPILL_BYTES = GATE_PAIR_ROWS / OUTPUT_ROWS_PER_PE * (1 + 2 * OUTPUT_ROWS_PER_PE);
 
 constexpr unsigned QKV_COLUMN_SPLIT = 3 * PROJECTION_ROUND_STEP;
+constexpr unsigned OUTPUT_TAIL_LANE = QKV_COLUMN_SPLIT / RESIDUAL_LANE_ROWS;
+constexpr unsigned OUTPUT_TAIL_ROWS = (OUTPUT_TAIL_LANE + 1) * RESIDUAL_LANE_ROWS - QKV_COLUMN_SPLIT;
 constexpr unsigned OUTPUT_COLUMN_CUTS[] = {0, 592, 1184, 1776, HIDDEN};
 constexpr unsigned DOWN_ROUND_STEP = 324;
 constexpr unsigned CANDIDATE_ID_BITS = 18;
@@ -157,6 +159,7 @@ struct alignas(64) Scratch {
     BF16 output_column_input[HIDDEN];
     // Each layer keeps its producer's packed slice live until all Down PEs have read it.
     uint8_t ffn_spill[LAYERS][FFN_SPILL_BYTES];
+    uint8_t output_tail_packet[(RESIDUAL_LANE_ROWS / 2 + OUTPUT_TAIL_ROWS) * sizeof(BF16)];
 };
 static_assert(std::is_standard_layout_v<Scratch>);
 static_assert(SCRATCH_OFFSET + sizeof(Scratch) < (100ULL << 20) - (256ULL << 10));

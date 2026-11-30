@@ -428,6 +428,7 @@ def run(options):
                 "cross_layer_pipeline": len(layers) > 1,
                 "resident_decoder": len(layers) > 1,
                 "resident_tail": len(layers) > 1,
+                "output_tail_carry": len(layers) > 1,
                 "output_carry_pes": 2 if len(layers) > 1 else 0,
                 "output_context_slices": len(layers) > 1,
                 "raw_local_inputs": len(layers) > 1,

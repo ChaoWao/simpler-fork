@@ -254,8 +254,15 @@ function rowDetails(record) {
   if (categories[type] === 'Output BF16 carry') {
     const first = pe - pe % output_carry_pes;
     const last = first + output_carry_pes - 1;
+    const [columns, residualBytes] = semantic?.[2] ?? [null, 0];
+    const carryBytes = bytes - residualBytes;
     result.push([first === last ? 'Destination PE' : 'Destination PEs', first === last ? String(first) : first + '–' + last],
-      ['Encoding', bytes < 256 * output_carry_pes ? 'Packed BF16' : 'BF16']);
+      ['Carry encoding', carryBytes < 256 * output_carry_pes ? 'Packed BF16' : 'BF16']);
+    if (residualBytes) {
+      result.push(['Residual columns', '[' + columns[0] + ', ' + columns[1] + ')'],
+        ['Residual destination', endpointRange(destination, to + carryBytes, residualBytes)],
+        ['Residual length', format.format(residualBytes) + ' B']);
+    }
   }
   if (categories[type] === 'Embedding broadcast' && semantic?.[2]) {
     const [encoding, raw] = semantic[2];

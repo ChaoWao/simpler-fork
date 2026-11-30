@@ -11,6 +11,9 @@
 
 OUTPUT_COLUMN_CUTS = (0, 592, 1184, 1776, 2048)
 QKV_COLUMN_CUTS = (0, 888, 2048)
+OUTPUT_TAIL_LANE = 1
+OUTPUT_TAIL_COLUMNS = (QKV_COLUMN_CUTS[1], 2 * (QKV_COLUMN_CUTS[-1] // 4))
+OUTPUT_TAIL_BYTES = 2 * (OUTPUT_TAIL_COLUMNS[1] - OUTPUT_TAIL_COLUMNS[0])
 CONTEXT_HEAD_COLUMNS = 256
 OUTPUT_CONTEXT_RANKS = (0, 2, 4, 6, 8, 10, 12, 16, 14, 24, 20, 22, 25, 27, 28, 30)
 
@@ -115,6 +118,20 @@ def output_packet_pes(rank, pes, down_columns, output_columns, carry_pes, ranks=
         return pes
     carries = rank in ranks[:-pes] if ranks else rank < 2 * (pes - 1) * pes
     return carry_pes if carries and carry_pes > 1 else 0
+
+
+def output_tail_route(layer, group, lane, slot, pes):
+    return layer > 0 and group == pes - 1 and lane == OUTPUT_TAIL_LANE and slot == 1
+
+
+def output_tail_carry_parts(word):
+    carry = word & 1023
+    first = (word >> 10) & 511
+    tail = word >> 19
+    minimum_tail = OUTPUT_TAIL_BYTES - 256 + 178
+    if 178 <= first <= 256 and 178 <= carry - first <= 256 and minimum_tail <= tail <= OUTPUT_TAIL_BYTES:
+        return carry, tail
+    return ()
 
 
 def output_carry_bytes(word, group_pes):

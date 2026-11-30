@@ -126,7 +126,11 @@ places Q0 and Q1 on one pair of cores and K and V on another. Each pair
 partitions the weights at column 888, a BF16 accumulation boundary. The
 Down owner packs the split residual lane into two records. Each QKV core
 reads only the columns it uses and computes its K blocks when the local
-inputs are ready. QKV and vocabulary consumers reuse the raw BF16 rows
+inputs are ready. A PE loads each input Tile once for its Q0/Q1 or K/V
+projections. The paired Gate/up path shares its input Tile in the same
+way. Each projection uses its own FP32 accumulator and keeps its K-block
+rounding order. The peak Tile allocation is eight slots and 40 KiB per PE.
+QKV and vocabulary consumers reuse the raw BF16 rows
 on their own Core when the Down archive is local. The first core packs each PE's BF16 rows independently and
 sends one carry for both projections. Fragment lengths travel in the shared
 readiness word.
@@ -134,18 +138,23 @@ The second core folds in its K blocks in the original order and prepares
 both results. On the core's first entry into this column group, PE 0
 computes the rotary coefficients for the token position before preparing
 its input. The core reuses the shared coefficients for the rest of the
-decode. The output projection reuses its local residual rows and fetches
-the rows outside its QKV column range.
+decode. The output projection reuses its local residual rows. For the
+lane that crosses the QKV cut at column 888, the penultimate Output group
+already holds columns 888–1023. PE 3 packs them before waiting for its
+incoming carry. The group attaches them to the existing carry for PE 2
+and PE 3, which each restore their own rows at the destination. The replay
+reports the residual columns and measured suffix bytes on that copy.
 Each Attention PE uses one 128-row Local SRAM buffer. After the first
 layer, the PEs prefetch their entire K prefix before acquiring the Q0 and
 Q1 operands for scoring. Each PE copies its contiguous prefix in one
 transfer. The new token waits for its own K or V append and reuses the
 buffer after the prefix has been consumed. In full decode, two PEs each
 compute one query head's exponentials and denominator in token order
-while the other two prefetch their V prefixes. The four
-PEs then accumulate V over their original token ranges and in their
-original BF16 rounding order. The replay identifies the token ranges of
-the measured pages and any K pages read before both queries were ready. Each first-layer attention task depends
+while the other two prefetch their V prefixes. Each PE converts a BF16
+K or V element to FP32 once for both query heads. The queries keep separate
+accumulators and their original reduction and rounding order. The replay
+identifies the token ranges of the measured pages and which K pages were
+read before both queries were ready. Each first-layer attention task depends
 on its QKV Group in the calendar. The vocabulary and token
 selection stages also run inside the decoder task. Each vocabulary PE reads its
 final residual lane as soon as that lane is ready. The last PE on each
@@ -157,8 +166,10 @@ uses variable-length context, residual and Gate/up records. They store the
 original signs and fractions with three- or four-bit exponent deltas.
 The three-bit format can use four-bit offsets for
 nearby outliers and a dedicated code for a zero exponent. Other outliers use
-literal exponents. The encoder compares two adjacent three-bit exponent
-windows and uses the smaller representation. It checks the four-bit window
+literal exponents. The AArch64 CPU simulator decodes eight fixed-width
+exponents together, then applies the literal exponents at their recorded
+positions. The encoder compares two adjacent three-bit exponent windows
+and uses the smaller representation. It checks the four-bit window
 when its minimum size can improve on the selected three-bit record. Blocks
 that do not compress are carried inline as raw BF16.
 The source slots and the packed range both live

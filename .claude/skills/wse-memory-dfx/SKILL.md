@@ -9,7 +9,7 @@ For Qwen3-1.7B on wsesim, render an existing capture first. If a capture is unav
 
 ## Render an existing Qwen capture
 
-Run from the repository root in the project-local virtual environment. Set `run` to a successful full decode capture. Keep the capture directory intact, including `manifest.json`, `layout.json`, `phase_names.json`, `calendar.json`, `chip_swimlane_records.json` and `transfers/`. Rendering uses these files and can run without the model checkpoint.
+Run from the repository root in the project-local virtual environment. Use the checkout that produced the capture so its transfer and layout definitions match. Set `run` to a successful full decode capture. Keep the capture directory intact, including `manifest.json`, `layout.json`, `phase_names.json`, `calendar.json`, `chip_swimlane_records.json` and `transfers/`. Rendering can run without the model checkpoint.
 
 ```bash
 source .venv/bin/activate
@@ -18,7 +18,7 @@ run=/path/to/qwen-run
 view="${run%/}-view"
 
 python -m "$module.memory_replay" --run "$run" --output "$view" &&
-  realpath "$view/memory-replay.html" "$view/$(basename "$run")-communication.json"
+  realpath -e "$view/memory-replay.html" "$view/$(basename "$run")-communication.json"
 ```
 
 - Open `memory-replay.html` locally. Start at **Host initial state** and press **Play**. Weights move to Core SRAM and the KV prefix moves to Global. Use **Jump to** for a layer, a copy category, or **Logits readback**. Select **Every record** to step through transfers and see the issuing Core / PE, endpoints, offsets and payload bytes. A dashed border marks the source and a solid border marks the destination. **Deployment and tasks** plays milestones.
@@ -65,12 +65,22 @@ view="$run-view"
   python -m "$module.reference" compare --reference "$reference/$case_name.safetensors" \
     --actual "$run/actual.safetensors" --output "$run/accuracy.json" &&
   python -m "$module.memory_replay" --run "$run" --output "$view" &&
-  realpath "$view/memory-replay.html" "$view/$(basename "$run")-communication.json" "$run/accuracy.json"
+  realpath -e "$view/memory-replay.html" "$view/$(basename "$run")-communication.json" "$run/accuracy.json"
 ```
 
 Use the full 28-layer submission so the animation follows deployment through token selection. Level 2 includes calendar synchronization in the PE swimlane captured alongside the copies. Check that `accuracy.json` reports `passed: true`. Open the HTML and verify that **Host initial state**, **Layer 0**, **Layer 27** and **Logits readback** are available. Try a measured copy such as **FFN activation shard**. One record can carry multiple logical shards. The detail panel shows the activation rows and shard count. Set `case_name=alternate` to use the second token input.
 
 To compare traffic across captures of the same input, run `python -m "$module.communication_report" --before "$baseline" --after "$run" --output "$view"` with `baseline` set to the older capture directory.
+
+When the request includes SRAM capacity or range validation, run the capacity audit against the same capture and spec:
+
+```bash
+python -m "$module.capacity_audit" --model "$model" --reference "$reference" \
+  --run "$run" --spec src/wse/platform/config/default_simulation.json \
+  --output "$run/capacity.json"
+```
+
+Use the audit to inspect the deployed ranges and per-Core space remaining. Keep the audit JSON alongside the raw capture.
 
 ## Capture scalar and Tile accesses
 

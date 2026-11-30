@@ -28,7 +28,7 @@ from .gate_projection import (
     gate_partners,
     prefer_local_gate_publishers,
 )
-from .output_projection import OUTPUT_COLUMN_CUTS, QKV_COLUMN_CUTS, output_compute_ranks
+from .output_projection import OUTPUT_COLUMN_CUTS, OUTPUT_TAIL_BYTES, QKV_COLUMN_CUTS, output_compute_ranks
 
 CORES, LAYERS, HIDDEN, HEAD, KV_HEADS, CONTEXT = 36, 28, 2048, 128, 8, 512
 KV_PAGE_ROWS = (CONTEXT + PES - 1) // PES
@@ -124,6 +124,7 @@ class Scratch(ct.Structure):
             ("gate_lengths", ct.c_uint16 * 4),
             ("output_column_input", ct.c_uint16 * HIDDEN),
             ("ffn_spill", ct.c_uint8 * (LAYERS * FFN_SPILL_BYTES)),
+            ("output_tail_packet", ct.c_uint8 * (512 + OUTPUT_TAIL_BYTES)),
         ]
     )
 

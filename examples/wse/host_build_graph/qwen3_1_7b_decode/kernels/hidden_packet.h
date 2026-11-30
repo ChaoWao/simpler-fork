@@ -262,15 +262,38 @@ inline unsigned decode_codes(const uint8_t *src, unsigned available, uint16_t *o
         if (src[1] < 8 || src[1] > 241) return 0;
     static_assert(Count % 8 == 0 && (Bits == 3 || Bits == 4));
     constexpr uint32_t escape_positions = Bits == 3 ? 0x249249 : 0x11111111;
+#if defined(__aarch64__)
+    using Words = uint32_t __attribute__((vector_size(16)));
+    using Halfwords = uint16_t __attribute__((vector_size(8)));
+    using Lanes = uint16_t __attribute__((vector_size(16)));
+    using Bytes = uint8_t __attribute__((vector_size(8)));
+    const Words low_shifts{0, Bits, 2 * Bits, 3 * Bits};
+    const Words high_shifts{4 * Bits, 5 * Bits, 6 * Bits, 7 * Bits};
+    const uint16_t base = src[1];
+#endif
     for (unsigned block = 0; block < Count; block += 8, codes += Bits) {
         uint32_t packed = 0;
         for (unsigned byte = 0; byte < Bits; ++byte)
             packed |= uint32_t(codes[byte]) << (byte * 8);
+#if defined(__aarch64__)
+        // Expand the eight fixed-width exponents together before patching escape codes.
+        const Words word{packed, packed, packed, packed};
+        const auto lo = __builtin_convertvector(word >> low_shifts, Halfwords);
+        const auto hi = __builtin_convertvector(word >> high_shifts, Halfwords);
+        const Lanes deltas = __builtin_shufflevector(lo, hi, 0, 1, 2, 3, 4, 5, 6, 7);
+        const auto exponents = ((deltas & uint16_t(escape)) + base) & uint16_t(255);
+        Bytes bytes;
+        std::memcpy(&bytes, src + 2 + block, sizeof(bytes));
+        const auto sig = __builtin_convertvector(bytes, Lanes);
+        const auto values = ((sig & uint16_t(128)) << 8) | (exponents << 7) | (sig & uint16_t(127));
+        std::memcpy(out + block, &values, sizeof(values));
+#else
         for (unsigned i = 0; i < 8; ++i) {
             const unsigned exp = src[1] + ((packed >> (i * Bits)) & escape);
             const unsigned sig = src[2 + block + i];
             out[block + i] = ((sig & 0x80) << 8) | ((exp & 255) << 7) | (sig & 0x7f);
         }
+#endif
         uint32_t marks = packed;
         for (unsigned bit = 1; bit < Bits; ++bit)
             marks &= packed >> bit;
