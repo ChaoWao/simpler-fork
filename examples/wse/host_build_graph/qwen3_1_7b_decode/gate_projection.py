@@ -16,6 +16,8 @@ CORES = 36
 PES = 4
 HIDDEN = 2048
 LANE_ROWS = HIDDEN // PES
+FFN_SPILL_BYTES = 12 * 65
+FFN_SPILL_TAG = 1 << 31
 
 
 def ffn_widths(layer):
@@ -107,13 +109,42 @@ def gate_carry_fragments(word, rows, packed):
     return sizes if all(size <= limit for size, limit in zip(sizes, raw, strict=True)) else ()
 
 
+def down_group_cores(layer, group):
+    root = (4 * layer + layer % 4) % CORES
+    return [(root + 2 * (group * PES + lane) + 1) % CORES for lane in range(PES)]
+
+
+def prefer_local_gate_publishers(layer, partners, attention_owners):
+    pinned = set(attention_owners) | {down_lane_core(layer, lane) for lane in range(PES)}
+    widths = ffn_widths(layer)
+    band_width = CORES // PES
+    for band, collector in enumerate(down_collectors(layer, partners)):
+        start, stop = band * band_width, (band + 1) * band_width
+        retained = sum(
+            widths[core]
+            for core in range(start, stop)
+            if (partners[core] - 1 if partners[core] > 0 else core) == collector
+        )
+        best = None
+        for core in down_group_cores(layer, band):
+            if core in pinned or not start <= core < stop or partners[core] <= 0:
+                continue
+            peer = partners[core] - 1
+            if peer not in pinned and widths[core] + widths[peer] > retained:
+                retained = widths[core] + widths[peer]
+                best = core, peer
+        if best is not None:
+            core, peer = best
+            partners[core] *= -1
+            partners[peer] *= -1
+
+
 def down_collectors(layer, partners):
     width = CORES // PES
     result = []
-    root = (4 * layer + layer % 4) % CORES
     widths = ffn_widths(layer)
     for group in range(PES):
-        cores = [(root + 2 * (group * PES + lane) + 1) % CORES for lane in range(PES)]
+        cores = down_group_cores(layer, group)
         current = min((core for core in cores if core // width == group), default=cores[0])
         local = dict.fromkeys(cores, 0)
         for logical in range(group * width, (group + 1) * width):
@@ -130,3 +161,26 @@ def ffn_packet_spans(partners, first, stop):
         count = 2 if partners[logical] else 1
         yield logical, count
         logical += count
+
+
+def direct_ffn_packet(layer, cuts, partners, band, group):
+    if band == group:
+        return None
+    width = CORES // PES
+    bounds = ffn_row_bounds(layer)
+    first = max(bounds[band * width], cuts[group])
+    stop = min(bounds[(band + 1) * width], cuts[group + 1])
+    if first >= stop:
+        return None
+    first, stop = first // 32 * 32, (stop + 31) // 32 * 32
+    for logical, count in ffn_packet_spans(partners, band * width, (band + 1) * width):
+        if bounds[logical] <= first and stop <= bounds[logical + count]:
+            return logical
+    return None
+
+
+def decode_ffn_spill(word):
+    if not word & FFN_SPILL_TAG:
+        return None
+    source, offset = divmod((word & ~FFN_SPILL_TAG) >> 12, 1 << 10)
+    return source, offset, word & ((1 << 12) - 1)

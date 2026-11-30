@@ -16,8 +16,16 @@ from contextlib import ExitStack
 import torch
 from safetensors import safe_open
 
-from .gate_projection import GATE_COLUMN_SPLIT, down_collectors, down_lane_core, ffn_widths, gate_partners
-from .output_projection import OUTPUT_COLUMN_CUTS, QKV_COLUMN_CUTS, output_rank, output_tail_ranks
+from .gate_projection import (
+    FFN_SPILL_BYTES,
+    GATE_COLUMN_SPLIT,
+    down_collectors,
+    down_lane_core,
+    ffn_widths,
+    gate_partners,
+    prefer_local_gate_publishers,
+)
+from .output_projection import OUTPUT_COLUMN_CUTS, QKV_COLUMN_CUTS, output_compute_ranks
 
 CORES, LAYERS, HIDDEN, HEAD, KV_HEADS, CONTEXT = 36, 28, 2048, 128, 8, 512
 VOCAB = 151936
@@ -110,6 +118,7 @@ class Scratch(ct.Structure):
             ("gate_wire", ct.c_uint8 * 1536),
             ("gate_lengths", ct.c_uint16 * 4),
             ("output_column_input", ct.c_uint16 * HIDDEN),
+            ("ffn_spill", ct.c_uint8 * (LAYERS * FFN_SPILL_BYTES)),
         ]
     )
 
@@ -210,9 +219,10 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initi
             attention = prefix + "self_attn."
             partitioned = head_owned_qkv and layer > initial_layer
             put_qkv_weights(put, weights, attention, head, lane, head_owned_qkv, partitioned)
-            index = role // OUTPUT_RANK_STRIDE
-            group, lane = divmod(index, 4)
-            if role == output_rank(group, lane, 4, output_tail_ranks(partitioned)):
+            output_ranks = output_compute_ranks(partitioned)
+            if role in output_ranks:
+                index = output_ranks.index(role)
+                group, lane = divmod(index, 4)
                 rows = DOWN_ROWS if head_owned_qkv else OUTPUT_ROWS_PER_CORE
                 start = (lane if head_owned_qkv else index) * rows
                 columns = OUTPUT_COLUMN_CUTS[group : group + 2] if head_owned_qkv else None
@@ -222,6 +232,10 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initi
         weights.ffn_width = widths[core]
         start = sum(widths[:core])
         partners = gate_partners(layer) if head_owned_qkv else [0] * CORES
+        if head_owned_qkv:
+            layer_root = root_core(layer)
+            tail = output_compute_ranks(layer > initial_layer)[-4:]
+            prefer_local_gate_publishers(layer, partners, ((layer_root + rank) % CORES for rank in tail))
         meta.gate_partners[layer][:] = partners
         meta.ffn_collectors[layer][:] = down_collectors(layer, partners)
         partner = partners[core]

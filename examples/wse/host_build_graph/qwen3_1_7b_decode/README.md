@@ -25,6 +25,10 @@ Each head group stores one lossless packed Context record in its own SRAM.
 The 16 output-projection cores form four K-column groups with four 512-row
 shards each. A head that spans two K-column groups packs each group's
 columns into a separate record. A core reads only its own columns.
+From the second layer, the output weight placement puts the larger slice
+of Context head 4 and the main slice of head 6 on their producing cores.
+The `output_ranks` field in `manifest.json` gives each column group's four
+cores relative to the layer's root, in output row order.
 Each copying PE publishes its decoded Context columns. The four output PEs
 start each FP32 K block when its Context columns are ready, while other
 columns and the preceding column group's carry can still be in flight.
@@ -76,8 +80,17 @@ The collector PE waits for five packets representing nine logical shards,
 then packs the activation records contiguously. The collector sits on a core
 in the Down group that consumes most of those records. The Host prefers the
 eligible core that produces the most local activation rows. When a core belongs to both groups, it keeps its own upload
-and the main Down fetch local. The collector publishes the byte ranges that
-overlap each Down column group.
+and the main Down fetch local. A pair can exchange its column assignments
+when this lets the collector retain a larger activation packet and both
+cores are free of final Attention and Down residual ownership. The collector
+publishes the packed ranges that overlap each Down column group.
+
+A boundary range consumed by a neighboring Down group can read directly
+from the Gate/up producer if the range fits within a single packet. The
+producer publishes it once the packed bytes are in its per-layer scratch.
+The Down PE can then acquire this range while the collector waits for the
+other packets. The replay's **FFN producer slice** jump shows the transfer.
+
 Every group contains four cores with 512 output rows each. The column boundaries
 fall on the 324-column rounding boundaries, and a packed input block that crosses
 a boundary can serve both neighboring groups. Each core fetches only the packed
@@ -128,7 +141,10 @@ uses variable-length context, residual and Gate/up records. They store the
 original signs and fractions with three- or four-bit exponent deltas.
 The three-bit format can use four-bit offsets for
 nearby outliers and a dedicated code for a zero exponent. Other outliers use
-literal exponents. Blocks that do not compress are carried inline as raw BF16.
+literal exponents. The encoder compares two adjacent three-bit exponent
+windows and uses the smaller representation. It checks the four-bit window
+when its minimum size can improve on the selected three-bit record. Blocks
+that do not compress are carried inline as raw BF16.
 The source slots and the packed range both live
 inside the existing FFN archive allocation. Single-layer diagnostics use the
 fixed 53-byte FFN archive and raw fallback.
@@ -139,7 +155,10 @@ attention and hidden residual lanes and their RMS scales, FFN collectors, QKV he
 and attention heads. The packet uploader clears its word after copying.
 Down clears the attention residual words after all collector inputs are
 ready. Vocabulary clears the earlier layer words once the final input
-lanes are ready. Token selection clears the final residual, the shared RMS
+lanes are ready. The Host reads BF16 logits and widens them to FP32.
+**Logits readback** in the replay shows each copy's token and SRAM ranges.
+
+Token selection clears the final residual, the shared RMS
 scales and the candidate words after all vocabulary cores have published.
 
 ## Validate capacity and inspect the run

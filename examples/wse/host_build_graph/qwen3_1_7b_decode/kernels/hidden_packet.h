@@ -168,30 +168,30 @@ inline unsigned encode_codes(const uint16_t *src, uint8_t *out, unsigned base) {
     auto *codes = out + (Count + 2);
     auto *outliers = codes + Count * Bits / 8;
     unsigned exceptions = 0;
-    unsigned buffer = 0, buffered = 0;
+    static_assert(Count % 8 == 0 && (Bits == 3 || Bits == 4));
     out[0] = NibbleEscape ? STREAM_NIBBLE_ESCAPE : Bits;
     out[1] = base;
-    for (unsigned i = 0; i < Count; ++i) {
-        const unsigned exp = exponent(src[i]);
-        unsigned delta = exp - base;
-        if (delta >= escape) {
-            if constexpr (NibbleEscape) {
-                const unsigned code = exp == 0 ? 15 : exp < base ? exp + 8 - base : exp + 1 - base;
-                if (exceptions++ % 2) *outliers++ |= code << 4;
-                else *outliers = code;
-            } else {
-                *outliers++ = exp;
+    for (unsigned block = 0; block < Count; block += 8) {
+        uint32_t packed = 0;
+        for (unsigned lane = 0; lane < 8; ++lane) {
+            const unsigned i = block + lane;
+            const unsigned exp = exponent(src[i]);
+            unsigned delta = exp - base;
+            if (delta >= escape) {
+                if constexpr (NibbleEscape) {
+                    const unsigned code = exp == 0 ? 15 : exp < base ? exp + 8 - base : exp + 1 - base;
+                    if (exceptions++ % 2) *outliers++ |= code << 4;
+                    else *outliers = code;
+                } else {
+                    *outliers++ = exp;
+                }
+                delta = escape;
             }
-            delta = escape;
+            out[2 + i] = (src[i] & 0x7f) | ((src[i] >> 8) & 0x80);
+            packed |= delta << (lane * Bits);
         }
-        out[2 + i] = (src[i] & 0x7f) | ((src[i] >> 8) & 0x80);
-        buffer |= delta << buffered;
-        buffered += Bits;
-        if (buffered >= 8) {
-            *codes++ = buffer;
-            buffer >>= 8;
-            buffered -= 8;
-        }
+        for (unsigned byte = 0; byte < Bits; ++byte)
+            *codes++ = packed >> (byte * 8);
     }
     return outliers - out + exceptions % 2;
 }
@@ -207,26 +207,45 @@ inline unsigned encode_stream(const uint16_t *src, uint8_t *out) {
         nonzero += exp != 0;
     }
     const unsigned center = nonzero ? (total + nonzero / 2) / nonzero : 0;
-    const unsigned base3 = std::min(249u, center - std::min(center, 3u));
-    const unsigned base4 = std::min(241u, center - std::min(center, 7u));
-    unsigned bytes3 = three_bit_bytes;
-    unsigned bytes4 = (Count + 2) + Count / 2;
-    bool nibble_escape = base3 >= 8 && base3 <= 241;
+    unsigned base3 = std::min(249u, center - std::min(center, 3u));
+    unsigned exceptions3 = 0;
+    unsigned drop = 0, gain = 0;
+    bool nibble = base3 >= 8 && base3 <= 241;
+    bool lower_nibble = base3 >= 9 && base3 <= 242;
     for (unsigned i = 0; i < Count; ++i) {
         const unsigned exp = exponent(src[i]);
-        bytes3 += exp - base3 >= 7;
-        bytes4 += exp - base4 >= 15;
-        nibble_escape &= exp == 0 || exp + 8 - base3 < 22;
+        const unsigned delta = exp - base3;
+        exceptions3 += delta >= 7;
+        nibble &= exp == 0 || exp + 8 - base3 < 22;
+        drop += delta == 6;
+        gain += exp + 1 == base3;
+        lower_nibble &= exp == 0 || exp + 9 - base3 < 22;
     }
-    const unsigned nibble_bytes = three_bit_bytes + (bytes3 - three_bit_bytes + 1) / 2;
-    if (nibble_escape && nibble_bytes < std::min({bytes3, bytes4, raw_bytes}))
-        return encode_codes<3, Count, true>(src, out, base3);
+    auto stream_size = [](unsigned count, bool compact) {
+        return three_bit_bytes + (compact ? (count + 1) / 2 : count);
+    };
+    unsigned bytes3 = stream_size(exceptions3, nibble);
+    // A lower base replaces the upper endpoint with the exponent just below the window.
+    const unsigned lower = stream_size(exceptions3 + drop - gain, lower_nibble);
+    if (base3 && lower < bytes3) {
+        --base3;
+        bytes3 = lower;
+        nibble = lower_nibble;
+    }
+    constexpr unsigned four_bit_bytes = Count + 2 + Count / 2;
+    if (bytes3 <= four_bit_bytes)
+        return nibble ? encode_codes<3, Count, true>(src, out, base3) : encode_codes<3, Count>(src, out, base3);
+    const unsigned base4 = std::min(241u, center - std::min(center, 7u));
+    unsigned bytes4 = four_bit_bytes;
+    for (unsigned i = 0; i < Count; ++i)
+        bytes4 += exponent(src[i]) - base4 >= 15;
     if (std::min(bytes3, bytes4) >= raw_bytes) {
         out[0] = STREAM_RAW;
         std::memcpy(out + 1, src, Count * sizeof(uint16_t));
         return raw_bytes;
     }
-    return bytes3 <= bytes4 ? encode_codes<3, Count>(src, out, base3) : encode_codes<4, Count>(src, out, base4);
+    if (bytes4 < bytes3) return encode_codes<4, Count>(src, out, base4);
+    return nibble ? encode_codes<3, Count, true>(src, out, base3) : encode_codes<3, Count>(src, out, base3);
 }
 
 template <unsigned Bits, unsigned Count, bool NibbleEscape = false>

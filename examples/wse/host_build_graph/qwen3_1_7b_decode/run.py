@@ -47,7 +47,7 @@ from .deployment import (
     upload_weights,
 )
 from .gate_projection import GATE_COLUMN_SPLIT
-from .output_projection import QKV_COLUMN_CUTS, output_tail_ranks
+from .output_projection import QKV_COLUMN_CUTS, output_compute_ranks
 
 SYNC_BYTES = LAYERS * SYNC_ROLES * CORES * 4 * 4
 KERNELS = Path(__file__).resolve().parent / "kernels"
@@ -205,11 +205,26 @@ def launch_calendar(worker, handle, windows, global_mem, plan, token_at_position
     write_json(target / "host_time.json", {"begin_ns": begin, "end_ns": time.monotonic_ns()})
 
 
-def collect_logits(worker, root, windows, meta):
+def collect_logits(worker, root, windows, meta, *, readbacks=None):
     norm = scratch_data(worker, root, "normalized", torch.bfloat16, HIDDEN).float()
-    logits = torch.cat(
-        [scratch_data(worker, w, "logits", torch.float32, m.vocab_count) for w, m in zip(windows, meta, strict=True)]
-    )
+    shards = []
+    for core, (window, weights) in enumerate(zip(windows, meta, strict=True)):
+        begin = time.monotonic_ns() if readbacks is not None else 0
+        shard = scratch_data(worker, window, "logits", torch.bfloat16, weights.vocab_count)
+        if readbacks is not None:
+            readbacks.append(
+                {
+                    "core_id": core,
+                    "offset": SCRATCH_OFFSET + Scratch.logits.offset,
+                    "bytes": shard.nbytes,
+                    "begin_ns": begin,
+                    "end_ns": time.monotonic_ns(),
+                    "token_begin": weights.vocab_first,
+                    "token_end": weights.vocab_first + weights.vocab_count,
+                }
+            )
+        shards.append(shard)
+    logits = torch.cat(shards).float()
     if logits.numel() != VOCAB:
         raise ValueError("vocabulary partition does not cover the output")
     score, greedy = struct.unpack("=fi", bytes(scratch_data(worker, root, "best", torch.uint8, 8).tolist()))
@@ -311,6 +326,7 @@ def run(options):
         state = load_file(str(options.state)) if options.state else None
         hidden_rows, keys, values = [], [], []
         norm, logits, greedy = None, None, None
+        readbacks = []
         plan = plan_calendar(layers, options.stages)
         restore_layer(worker, windows, global_mem, plan[0], state, previous_hidden, token, position)
         launch_calendar(worker, handle, windows, global_mem, plan, (token, position), options.level, out)
@@ -319,7 +335,6 @@ def run(options):
         for item, static in zip(layout, trace["cores"][:CORES], strict=True):
             item["capacity"] = static["capacity"]
             item["reserve"] = static["reserve"]
-        write_json(out / "layout.json", geometry)
         stop = plan[-1]["stage"] + 1
         for layer in layers:
             root = windows[root_core(layer)]
@@ -354,7 +369,10 @@ def run(options):
                     str(options.save_state),
                 )
             if layer == LAYERS - 1 and (len(layers) > 1 or stop == len(PHASES)):
-                norm, logits, greedy = collect_logits(worker, root, windows, meta)
+                norm, logits, greedy = collect_logits(worker, root, windows, meta, readbacks=readbacks)
+
+        geometry["logits_readbacks"] = readbacks
+        write_json(out / "layout.json", geometry)
 
         actual = {
             "layer_ids": torch.tensor(layers),
@@ -371,6 +389,7 @@ def run(options):
             out / "manifest.json",
             {
                 "model": "Qwen3-1.7B",
+                "logits_readback_bytes": sum(copy["bytes"] for copy in readbacks),
                 "mode": options.mode,
                 "attention_output": "row_sharded",
                 "attention_residual": "lane_archive_pull",
@@ -392,6 +411,7 @@ def run(options):
                 "gate_column_split": GATE_COLUMN_SPLIT if len(layers) > 1 else 0,
                 "packed_gate_carry": len(layers) > 1,
                 "ffn_coalesced_upload": len(layers) > 1,
+                "direct_ffn_spill": len(layers) > 1,
                 "head_owned_qkv": len(layers) > 1,
                 "packed_embedding": len(layers) > 1,
                 "qkv_chunk_schedule": len(layers) > 1,
@@ -408,7 +428,7 @@ def run(options):
                 "output_context_slices": len(layers) > 1,
                 "output_context_chunk_schedule": len(layers) > 1,
                 "output_column_cuts": list(OUTPUT_COLUMN_CUTS) if len(layers) > 1 else [],
-                "output_tail_ranks": [output_tail_ranks(layer > layers[0]) for layer in layers]
+                "output_ranks": [list(output_compute_ranks(layer > layers[0])) for layer in layers]
                 if len(layers) > 1
                 else [],
                 "hidden_input": "compact_archive_pull",

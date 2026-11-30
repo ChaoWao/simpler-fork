@@ -69,6 +69,7 @@ constexpr unsigned PROJECTION_ROUND_STEP = 296;
 constexpr unsigned GATE_COLUMN_SPLIT = 3 * PROJECTION_ROUND_STEP;
 constexpr unsigned GATE_PAIR_ROWS = 2 * MAX_FFN;
 constexpr unsigned GATE_MAX_PE_VALUES = 2 * GATE_PAIR_ROWS / PES;
+constexpr unsigned FFN_SPILL_BYTES = GATE_PAIR_ROWS / OUTPUT_ROWS_PER_PE * (1 + 2 * OUTPUT_ROWS_PER_PE);
 
 constexpr unsigned QKV_COLUMN_SPLIT = 3 * PROJECTION_ROUND_STEP;
 constexpr unsigned OUTPUT_COLUMN_CUTS[] = {0, 592, 1184, 1776, HIDDEN};
@@ -78,10 +79,11 @@ constexpr unsigned CANDIDATE_BYTES = (16 + CANDIDATE_ID_BITS + 7) / 8;
 constexpr unsigned VOCAB_SIZE = 151936;
 static_assert(VOCAB_SIZE < (1u << CANDIDATE_ID_BITS) - 1);
 
+constexpr unsigned OUTPUT_CONTEXT_RANKS[] = {0, 2, 4, 6, 8, 10, 12, 16, 14, 24, 20, 22, 25, 27, 28, 30};
+
 inline unsigned output_rank(unsigned column_group, unsigned lane, bool partitioned_qkv) {
-    const unsigned prefix_lanes = (QKV_COLUMN_SPLIT + RESIDUAL_LANE_ROWS / 2) / RESIDUAL_LANE_ROWS;
-    const bool use_prefix = partitioned_qkv && column_group == PES - 1 && lane < prefix_lanes;
-    return (column_group * PES + lane) * OUTPUT_RANK_STRIDE + use_prefix;
+    const unsigned index = column_group * PES + lane;
+    return partitioned_qkv ? OUTPUT_CONTEXT_RANKS[index] : index * OUTPUT_RANK_STRIDE;
 }
 inline bool owns_down_rows(unsigned rank) { return rank < QKV_CORES && rank % OUTPUT_RANK_STRIDE == 1; }
 
@@ -150,6 +152,8 @@ struct alignas(64) Scratch {
     uint8_t gate_wire[2 * GATE_PAIR_ROWS * sizeof(BF16)];
     uint16_t gate_lengths[PES];
     BF16 output_column_input[HIDDEN];
+    // Each layer keeps its producer's packed slice live until all Down PEs have read it.
+    uint8_t ffn_spill[LAYERS][FFN_SPILL_BYTES];
 };
 static_assert(std::is_standard_layout_v<Scratch>);
 static_assert(SCRATCH_OFFSET + sizeof(Scratch) < (100ULL << 20) - (256ULL << 10));

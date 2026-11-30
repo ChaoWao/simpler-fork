@@ -12,6 +12,11 @@
 OUTPUT_COLUMN_CUTS = (0, 592, 1184, 1776, 2048)
 QKV_COLUMN_CUTS = (0, 888, 2048)
 CONTEXT_HEAD_COLUMNS = 256
+OUTPUT_CONTEXT_RANKS = (0, 2, 4, 6, 8, 10, 12, 16, 14, 24, 20, 22, 25, 27, 28, 30)
+
+
+def output_compute_ranks(partitioned):
+    return OUTPUT_CONTEXT_RANKS if partitioned else range(0, 32, 2)
 
 
 def output_tail_ranks(partitioned_qkv):
@@ -51,10 +56,10 @@ def qkv_input_span(rank, lane, cuts, pes):
     return (begin, stop) if begin < stop else ()
 
 
-def output_residual_refetches(root, cores, lane, pes, qkv_cuts, output_cuts, tail_ranks=()):
+def output_residual_refetches(root, cores, lane, pes, qkv_cuts, output_cuts, ranks=()):
     if not qkv_cuts:
         return {}
-    target = attention_lane_core(root, cores, lane, pes, output_cuts, tail_ranks)
+    target = attention_lane_core(root, cores, lane, pes, output_cuts, ranks)
     prefix = (target - root) % cores % 2
     width = qkv_cuts[-1] // pes
     rows = width // pes
@@ -68,24 +73,31 @@ def output_residual_refetches(root, cores, lane, pes, qkv_cuts, output_cuts, tai
     return ranges
 
 
-def output_rank(group, lane, pes, tail_ranks=()):
-    return tail_ranks[lane] if tail_ranks and group == pes - 1 else 2 * (group * pes + lane)
+def output_placements(manifest, pes):
+    return manifest.get("output_ranks") or [
+        [*range(0, 2 * (pes - 1) * pes, 2), *tail] for tail in manifest.get("output_tail_ranks", ())
+    ]
 
 
-def output_core(root, cores, group, lane, pes, tail_ranks=()):
-    return (root + output_rank(group, lane, pes, tail_ranks)) % cores
+def output_rank(group, lane, pes, ranks=()):
+    index = group * pes + lane
+    return ranks[index] if ranks else 2 * index
 
 
-def attention_lane_core(root, cores, lane, pes, column_cuts, tail_ranks=()):
+def output_core(root, cores, group, lane, pes, ranks=()):
+    return (root + output_rank(group, lane, pes, ranks)) % cores
+
+
+def attention_lane_core(root, cores, lane, pes, column_cuts, ranks=()):
     if not column_cuts:
         return (root + lane * 8) % cores
-    return output_core(root, cores, len(column_cuts) - 2, lane, pes, tail_ranks)
+    return output_core(root, cores, len(column_cuts) - 2, lane, pes, ranks)
 
 
-def context_readers(cuts, head, root, cores, pes, tail_ranks=()):
+def context_readers(cuts, head, root, cores, pes, ranks=()):
     width = CONTEXT_HEAD_COLUMNS
     return {
-        (output_core(root, cores, group, lane, pes, tail_ranks), head - begin // width)
+        (output_core(root, cores, group, lane, pes, ranks), head - begin // width)
         for group, (begin, end) in enumerate(zip(cuts, cuts[1:]))
         if begin < (head + 1) * width and end > head * width
         for lane in range(pes)
@@ -96,12 +108,13 @@ def output_carry_pes(manifest, pes):
     return manifest.get("output_carry_pes") or (1 if manifest.get("output_pe_carry") else pes)
 
 
-def output_packet_pes(rank, pes, down_columns, output_columns, carry_pes):
+def output_packet_pes(rank, pes, down_columns, output_columns, carry_pes, ranks=()):
     if rank % 2:
         return 0 if down_columns and rank >= 24 else pes
     if not output_columns:
         return pes
-    return carry_pes if rank < 24 and carry_pes > 1 else 0
+    carries = rank in ranks[:-pes] if ranks else rank < 2 * (pes - 1) * pes
+    return carry_pes if carries and carry_pes > 1 else 0
 
 
 def output_carry_bytes(word, group_pes):

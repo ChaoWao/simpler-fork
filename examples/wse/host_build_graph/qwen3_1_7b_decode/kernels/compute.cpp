@@ -579,9 +579,15 @@ struct Run {
         rendezvous(9);
         merge(s);
     }
+    unsigned output_index() const {
+        if (!column_qkv()) return rank / OUTPUT_RANK_STRIDE;
+        for (unsigned index = 0; index < PES * PES; ++index)
+            if (OUTPUT_CONTEXT_RANKS[index] == rank) return index;
+        return PES * PES;
+    }
     bool owns_output_rows() const {
-        const unsigned index = rank / OUTPUT_RANK_STRIDE;
-        return rank < QKV_CORES && rank == output_rank(index / PES, index % PES, column_qkv());
+        if (column_qkv()) return output_index() < PES * PES;
+        return rank < QKV_CORES && rank % OUTPUT_RANK_STRIDE == 0;
     }
     unsigned attention_owner(unsigned owner_layer, unsigned lane) const {
         const unsigned owner_rank =
@@ -846,7 +852,7 @@ struct Run {
             split_output_context(OUTPUT_COLUMN_CUTS[2], OUTPUT_COLUMN_CUTS[3]) &&
             HIDDEN - OUTPUT_COLUMN_CUTS[3] <= PROJECTION_ROUND_STEP
         );
-        const unsigned index = rank / OUTPUT_RANK_STRIDE;
+        const unsigned index = output_index();
         const unsigned column_group = index / PES, row_lane = index % PES;
         const unsigned col0 = OUTPUT_COLUMN_CUTS[column_group], col1 = OUTPUT_COLUMN_CUTS[column_group + 1];
         const unsigned lanes = output_context_lanes(column_group);
@@ -951,6 +957,10 @@ struct Run {
     );
     static_assert(FFN_PACKED_BYTES <= sizeof(Scratch::Panel));
     static constexpr unsigned FFN_RANGE_BITS = 12;
+    static constexpr unsigned FFN_SPILL_OFFSET_BITS = 10;
+    static constexpr uint32_t FFN_SPILL_TAG = 1u << 31;
+    static_assert(FFN_SPILL_BYTES <= 1u << FFN_SPILL_OFFSET_BITS);
+    static_assert(CORES <= FFN_SPILL_TAG >> (FFN_RANGE_BITS + FFN_SPILL_OFFSET_BITS));
     static_assert(FFN_PACKED_BYTES < 1u << FFN_RANGE_BITS);
 
     unsigned down_column_group() const { return rank / OUTPUT_RANK_STRIDE / PES; }
@@ -975,6 +985,44 @@ struct Run {
         };
     }
 
+    unsigned ffn_spill_packet(unsigned band, unsigned group, unsigned first, unsigned stop) const {
+        if (band != group && first < stop) {
+            const unsigned end = (band + 1) * FFN_COLLECTOR_WIDTH;
+            for (unsigned logical = band * FFN_COLLECTOR_WIDTH; logical < end;) {
+                const unsigned count = meta.gate_partners[layer][logical] ? 2 : 1;
+                if (ffn_begin(logical) <= first && stop <= ffn_begin(logical + count)) return logical;
+                logical += count;
+            }
+        }
+        return CORES;
+    }
+
+    void upload_ffn_packet(
+        Scratch &s, unsigned collector, unsigned logical, const uint8_t *packet, unsigned header, unsigned bytes
+    ) const {
+        const unsigned band = logical / FFN_COLLECTOR_WIDTH;
+        auto *archive = reinterpret_cast<uint8_t *>(&scratch(collector).ffn_archive);
+        move(core, packet, collector, archive + logical % FFN_COLLECTOR_WIDTH * FFN_SOURCE_SLOT_BYTES, bytes + header);
+        bool copied = false;
+        for (unsigned group = 0; group < PES; ++group) {
+            const auto [first, stop] = ffn_range(band, group);
+            if (ffn_spill_packet(band, group, first, stop) != logical) continue;
+            const unsigned begin = ffn_begin(logical);
+            unsigned offset = 0, length = 0;
+            for (unsigned row = begin; row < first; row += OUTPUT_ROWS_PER_PE)
+                offset += packet[sizeof(uint16_t) + (row - begin) / OUTPUT_ROWS_PER_PE];
+            for (unsigned row = first; row < stop; row += OUTPUT_ROWS_PER_PE)
+                length += packet[sizeof(uint16_t) + (row - begin) / OUTPUT_ROWS_PER_PE];
+            if (!length || offset + length > bytes || bytes > FFN_SPILL_BYTES)
+                throw std::logic_error("Qwen FFN spill range is invalid");
+            if (!copied) std::memcpy(s.ffn_spill[layer], packet + header, bytes);
+            copied = true;
+            const auto word = FFN_SPILL_TAG | (core << (FFN_RANGE_BITS + FFN_SPILL_OFFSET_BITS)) |
+                              (offset << FFN_RANGE_BITS) | length;
+            store_ready(slot_on(FFN_RANGE_READY, collector, group), word);
+        }
+    }
+
     static uint8_t *ffn_record(Scratch &s, unsigned producer, unsigned index) {
         return s.hidden_packet[producer] + FFN_SOURCE_SLOT_BYTES + index * FFN_LOCAL_RECORD_BYTES;
     }
@@ -992,11 +1040,7 @@ struct Run {
             bytes += size;
         }
         std::memcpy(packet, &bytes, sizeof(bytes));
-        auto *archive = reinterpret_cast<uint8_t *>(&scratch(collector).ffn_archive);
-        move(
-            core, packet, collector, archive + core % FFN_COLLECTOR_WIDTH * FFN_SOURCE_SLOT_BYTES,
-            bytes + FFN_HEADER_BYTES
-        );
+        upload_ffn_packet(s, collector, core, packet, FFN_HEADER_BYTES, bytes);
     }
 
     void pack_ffn_stream(Scratch &s) const {
@@ -1032,7 +1076,7 @@ struct Run {
         const unsigned source = ffn_begin(pe * FFN_COLLECTOR_WIDTH);
         for (unsigned group = 0; group < PES; ++group) {
             const auto [first, stop] = ffn_range(pe, group);
-            if (first == stop) continue;
+            if (first == stop || ffn_spill_packet(pe, group, first, stop) != CORES) continue;
             const unsigned offset = offsets[(first - source) / OUTPUT_ROWS_PER_PE];
             const unsigned length = offsets[(stop - source) / OUTPUT_ROWS_PER_PE] - offset;
             store_ready(slot_on(FFN_RANGE_READY, core, group), (offset << FFN_RANGE_BITS) | length);
@@ -1043,12 +1087,19 @@ struct Run {
         const auto [first, stop] = ffn_range(pe, column_group);
         if (first == stop) return;
         const unsigned range = wait_shards(slot_on(FFN_RANGE_READY, collector, column_group), 1);
-        const unsigned offset = range >> FFN_RANGE_BITS;
         const unsigned bytes = range & ((1u << FFN_RANGE_BITS) - 1);
-        if (!bytes || offset + bytes > FFN_PACKED_BYTES) throw std::logic_error("Qwen FFN archive range is invalid");
+        const bool direct = range & FFN_SPILL_TAG;
+        const unsigned source =
+            direct ? (range & ~FFN_SPILL_TAG) >> (FFN_RANGE_BITS + FFN_SPILL_OFFSET_BITS) : collector;
+        const unsigned offset =
+            direct ? (range >> FFN_RANGE_BITS) & ((1u << FFN_SPILL_OFFSET_BITS) - 1) : range >> FFN_RANGE_BITS;
+        if (source >= CORES || !bytes || offset + bytes > (direct ? FFN_SPILL_BYTES : FFN_PACKED_BYTES))
+            throw std::logic_error("Qwen FFN archive range is invalid");
         auto *packet = reinterpret_cast<uint8_t *>(&s.panel[pe]);
-        const auto *archive = reinterpret_cast<const uint8_t *>(&scratch(collector).ffn_archive);
-        move(collector, archive + FFN_SOURCE_BYTES + offset, core, packet, bytes);
+        auto &data = scratch(source);
+        const auto *archive =
+            direct ? data.ffn_spill[layer] : reinterpret_cast<const uint8_t *>(&data.ffn_archive) + FFN_SOURCE_BYTES;
+        move(source, archive + offset, core, packet, bytes);
         unsigned read = 0;
         for (unsigned i = first; i < stop; i += OUTPUT_ROWS_PER_PE) {
             const unsigned n = hidden_packet::decode_stream(packet + read, bytes - read, s.ffn_input + i);
@@ -1559,9 +1610,9 @@ struct Run {
                 }
             }
             if (source.owns_output_rows()) {
-                if (pe < output_context_lanes(source.rank / OUTPUT_RANK_STRIDE / PES))
-                    clear_slot(source.ready_slot(OUTPUT_CONTEXT_READY) + pe);
-                if (source.rank >= output_rank(1, 0, false) && pe % OUTPUT_CARRY_PES == 0)
+                const unsigned output_group = source.output_index() / PES;
+                if (pe < output_context_lanes(output_group)) clear_slot(source.ready_slot(OUTPUT_CONTEXT_READY) + pe);
+                if (output_group && pe % OUTPUT_CARRY_PES == 0)
                     clear_slot(source.ready_slot(OUTPUT_CARRY_READY) + pe / OUTPUT_CARRY_PES);
             }
             if (source.rank < QKV_CORES && source.quarter == 0) {
@@ -1700,11 +1751,7 @@ struct Run {
             bytes += size;
         }
         std::memcpy(packet, &bytes, sizeof(bytes));
-        auto *archive = reinterpret_cast<uint8_t *>(&scratch(collector).ffn_archive);
-        move(
-            core, packet, collector, archive + logical_core % FFN_COLLECTOR_WIDTH * FFN_SOURCE_SLOT_BYTES,
-            bytes + FFN_PAIR_HEADER_BYTES
-        );
+        upload_ffn_packet(s, collector, logical_core, packet, FFN_PAIR_HEADER_BYTES, bytes);
     }
     void compute_gate_chunks(
         Scratch &s, unsigned col0, unsigned width, unsigned blocks, unsigned chunks, unsigned batch, float *partials
@@ -1901,17 +1948,21 @@ struct Run {
         }
         s.ffn_tiles[layer][pe] = blocks;
     }
+    void store_vocab_logit(Scratch &s, unsigned index, float rounded, Scratch::Candidate &best) const {
+        const BF16 bits = bf(rounded);
+        // The FP32 projection workspace has retired once all PEs publish their normalized lanes.
+        auto *output = reinterpret_cast<uint8_t *>(s.logits);
+        std::memcpy(output + index * sizeof(bits), &bits, sizeof(bits));
+        const Scratch::Candidate match{fp(bits), static_cast<int32_t>(meta.vocab_first + index)};
+        if (better(match, best)) best = match;
+    }
     void vocab(Scratch &s) const {
         Scratch::Candidate best{-std::numeric_limits<float>::infinity(), INT32_MAX};
         for (unsigned first = pe * 32; first < meta.vocab_count; first += PES * 32) {
             float out[32];
             project(weight(meta.vocab_offset), s.normalized, HIDDEN, first, out);
-            for (unsigned j = 0; j < 32; ++j) {
-                float value = fp(bf(out[j]));
-                s.logits[first + j] = value;
-                Scratch::Candidate match{value, static_cast<int32_t>(meta.vocab_first + first + j)};
-                if (better(match, best)) best = match;
-            }
+            for (unsigned j = 0; j < 32; ++j)
+                store_vocab_logit(s, first + j, out[j], best);
         }
         s.candidate[pe] = best;
     }
@@ -2015,7 +2066,7 @@ struct Run {
         case O_FFN_DOWN: {
             if (owns_output_rows()) {
                 output_project(s);
-                const unsigned first = rank - rank % OUTPUT_RANK_STRIDE;
+                const unsigned first = output_index() * OUTPUT_RANK_STRIDE;
                 for (unsigned offset = 0; offset < OUTPUT_RANK_STRIDE; ++offset) {
                     if (!packed_embedding() && (!resident() || layer == meta.initial_layer))
                         clear_consumed(group_core(first + offset), 0, pe);

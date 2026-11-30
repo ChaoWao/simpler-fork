@@ -23,9 +23,12 @@ from simpler_setup.kernel_compiler import KernelCompiler
 
 from .gate_projection import (
     FFN_NORM_READY,
+    FFN_SPILL_BYTES,
     GATE_CARRY_READY,
     GATE_COLUMN_SPLIT,
     GATE_PART_DONE,
+    decode_ffn_spill,
+    direct_ffn_packet,
     down_collectors,
     down_residual_refetches,
     ffn_packet_spans,
@@ -45,6 +48,7 @@ from .output_projection import (
     output_carry_pes,
     output_core,
     output_packet_pes,
+    output_placements,
     output_residual_refetches,
     output_tail_ranks,
     packed_columns,
@@ -120,7 +124,7 @@ def down_weight_coverage(name, shards, shape, column_cuts):
     require(observed == expected, f"{name} Down tile placement")
 
 
-def output_weight_coverage(name, shards, shape, cuts, tail_ranks):
+def output_weight_coverage(name, shards, shape, cuts, ranks):
     layer = int(name.split(".")[2])
     root = (4 * layer + layer % 4) % 36
     require(
@@ -134,7 +138,7 @@ def output_weight_coverage(name, shards, shape, cuts, tail_ranks):
         "Invalid output column coverage",
     )
     expected = {
-        (output_core(root, 36, group, lane, 4, tail_ranks), lane * 512, (lane + 1) * 512, (lo, hi), (hi - lo) * 1024)
+        (output_core(root, 36, group, lane, 4, ranks), lane * 512, (lane + 1) * 512, (lo, hi), (hi - lo) * 1024)
         for group, (lo, hi) in enumerate(zip(cuts, cuts[1:]))
         for lane in range(4)
     }
@@ -219,16 +223,25 @@ def checkpoint(root, reference, layout, manifest):
     head_owned = manifest.get("head_owned_qkv", False)
     column_cuts = manifest.get("down_column_cuts", ())
     output_cuts = manifest.get("output_column_cuts", ())
-    output_tails = manifest.get("output_tail_ranks", ())
+    placements = output_placements(manifest, 4)
     qkv_cuts = manifest.get("qkv_column_cuts", ())
     gate = manifest.get("gate_columns", ())
     gate_cut = manifest.get("gate_column_split", 0)
     if gate:
         check_gate_placement(manifest["layers"], gate, gate_cut)
     require(
-        not output_tails
-        or output_tails == [output_tail_ranks(layer != manifest["layers"][0]) for layer in manifest["layers"]],
-        "Output residual ownership differs from QKV placement",
+        not placements
+        or (
+            len(placements) == len(manifest["layers"])
+            and all(
+                len(ranks) == len(set(ranks)) == 16
+                and all(0 <= rank < 32 for rank in ranks)
+                and all(rank % 2 == 0 for rank in ranks[:-4])
+                and list(ranks[-4:]) == output_tail_ranks(layer != manifest["layers"][0])
+                for layer, ranks in zip(manifest["layers"], placements, strict=True)
+            )
+        ),
+        "Invalid output compute and residual placement",
     )
     index = read(root / "model.safetensors.index.json")["weight_map"]
     manifest = read(reference / "manifest.json")
@@ -259,8 +272,8 @@ def checkpoint(root, reference, layout, manifest):
             down_weight_coverage(name, shards, shape, column_cuts)
             continue
         if output_cuts and name.endswith("self_attn.o_proj.weight"):
-            tail_ranks = output_tails[int(name.split(".")[2])] if output_tails else ()
-            output_weight_coverage(name, shards, shape, output_cuts, tail_ranks)
+            ranks = placements[int(name.split(".")[2])] if placements else ()
+            output_weight_coverage(name, shards, shape, output_cuts, ranks)
             continue
         partitioned_qkv = bool(qkv_cuts and name.startswith("model.layers.") and int(name.split(".")[2]) > 0)
         if partitioned_qkv and name.endswith(
@@ -322,6 +335,8 @@ def kernel_layout(layout):
     require(all(re.fullmatch(r"[a-z_][a-z_0-9]*", f) for f in fields), "Unexpected scratch field")
     expressions = {
         "scratch_bytes": "sizeof(Scratch)"
+        if "ffn_spill" in fields
+        else "(offsetof(Scratch, ffn_spill) + 63) / 64 * 64"
         if "output_column_input" in fields
         else "(offsetof(Scratch, output_column_input) + 63) / 64 * 64",
         "metadata_bytes": "sizeof(Metadata)",
@@ -623,12 +638,13 @@ def check_local_projection_records(records, expected):
 
 
 def local_projection_lifetimes(
-    slots, layers, cores, pes, roles, role, column_groups=False, output_columns=False, carry_pes=4
+    slots, layers, cores, pes, roles, role, column_groups=False, output_columns=False, carry_pes=4, placements=()
 ):
     for layer in range(layers):
         root = (4 * layer + layer % 4) % cores
         for rank in range(32):
-            width = output_packet_pes(rank, pes, column_groups, output_columns, carry_pes) if role == 15 else pes
+            ranks = placements[layer] if placements else ()
+            width = output_packet_pes(rank, pes, column_groups, output_columns, carry_pes, ranks) if role == 15 else pes
             if not width:
                 continue
             core = (root + rank) % cores
@@ -637,7 +653,7 @@ def local_projection_lifetimes(
                 check_local_projection_records(slots.pop(base + group * 4, []), range(start, start + width))
 
 
-def context_lifetimes(slots, layers, cores, pes, roles, output_cuts=(), sliced_context=False, output_tails=()):
+def context_lifetimes(slots, layers, cores, pes, roles, output_cuts=(), sliced_context=False, placements=()):
     for layer in range(layers):
         root = (4 * layer + layer % 4) % cores
         for head in range(8):
@@ -665,7 +681,7 @@ def context_lifetimes(slots, layers, cores, pes, roles, output_cuts=(), sliced_c
             )
             receives = [r for r in rows if not r[4]]
             readers = (
-                context_readers(output_cuts, head, root, cores, pes, output_tails[layer] if output_tails else ())
+                context_readers(output_cuts, head, root, cores, pes, placements[layer] if placements else ())
                 if output_cuts
                 else {((root + rank) % cores, head % pes) for rank in range(0, 32, 2)}
             )
@@ -694,13 +710,14 @@ def check_output_carry_word(rows, source, target, members):
     )
 
 
-def output_carry_lifetimes(slots, layers, cores, pes, roles, carry_pes, output_tails):
+def output_carry_lifetimes(slots, layers, cores, pes, roles, carry_pes, placements):
     for layer in range(layers):
         root = (4 * layer + layer % 4) % cores
         for group in range(1, pes):
             for lane in range(pes):
-                source = output_core(root, cores, group - 1, lane, pes)
-                target = output_core(root, cores, group, lane, pes, output_tails[layer] if output_tails else ())
+                ranks = placements[layer] if placements else ()
+                source = output_core(root, cores, group - 1, lane, pes, ranks)
+                target = output_core(root, cores, group, lane, pes, ranks)
                 base = ((layer * roles + 25) * cores + target) * pes * 4
                 for slot, first in enumerate(range(0, pes, carry_pes)):
                     check_output_carry_word(
@@ -715,7 +732,7 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
     head_owned = manifest.get("head_owned_qkv", False)
     paired_context = manifest.get("paired_context", False)
     output_cuts = manifest.get("output_column_cuts", ())
-    output_tails = manifest.get("output_tail_ranks", ())
+    placements = output_placements(manifest, pes)
     qkv_cuts = manifest.get("qkv_column_cuts", ())
     shared_rms = manifest.get("shared_hidden_rms", False)
 
@@ -747,7 +764,7 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
             }
             packet = (owner, lane, readers) if packed_residual else None
             refetches = output_residual_refetches(
-                root, cores, lane, pes, qkv_cuts, output_cuts, output_tails[layer] if output_tails else ()
+                root, cores, lane, pes, qkv_cuts, output_cuts, placements[layer] if placements else ()
             )
             check(offset, 4, len(readers), packet, refetches.keys(), qkv_cuts)
         for head in range(8):
@@ -763,10 +780,10 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
                 check(offset, pes, 16)
     if paired_context or output_cuts:
         context_lifetimes(
-            slots, layers, cores, pes, roles, output_cuts, manifest.get("output_context_slices", False), output_tails
+            slots, layers, cores, pes, roles, output_cuts, manifest.get("output_context_slices", False), placements
         )
     if output_cuts:
-        output_carry_lifetimes(slots, layers, cores, pes, roles, output_carry_pes(manifest, pes), output_tails)
+        output_carry_lifetimes(slots, layers, cores, pes, roles, output_carry_pes(manifest, pes), placements)
     if qkv_cuts:
         qkv_carry_lifetimes(slots, layers, cores, pes, roles)
     if shared_rms:
@@ -780,7 +797,7 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
                     lane,
                     pes,
                     output_cuts,
-                    output_tails[layer] if output_tails else (),
+                    placements[layer] if placements else (),
                 )
                 for lane in range(pes)
             ]
@@ -974,7 +991,7 @@ def column_lifetimes(slots, geometry, manifest):
     packed_down = manifest.get("packed_down_carry", False)
     ffn_coalesced = manifest.get("ffn_coalesced_upload", False)
 
-    def check(layer, role, core, index, publisher, reader_pes, reset, max_bytes):
+    def check(layer, role, core, index, publisher, reader_pes, reset, max_bytes, direct=None):
         address = ((layer * roles + role) * cores + core) * pes * 4 + index * 4
         rows = slots.pop(address, [])
         writes = [r for r in rows if r[4] and r[5]]
@@ -984,11 +1001,13 @@ def column_lifetimes(slots, geometry, manifest):
         begin, _, src, pe, _, value = writes[0]
         require(src == publisher[0] and (publisher[1] is None or pe == publisher[1]), "Invalid Down column publisher")
         offset, size = divmod(value, 1 << 12)
-        valid = (
-            down_carry_interval(value, pes, packed_down) is not None
-            if role == 22
-            else 0 < size and offset + size <= max_bytes
-        )
+        if role == 22:
+            valid = down_carry_interval(value, pes, packed_down) is not None
+        elif direct is not None:
+            spill = decode_ffn_spill(value)
+            valid = spill is not None and spill[0] == direct and 0 < spill[2] <= FFN_SPILL_BYTES - spill[1]
+        else:
+            valid = 0 < size and offset + size <= max_bytes
         require(
             valid
             and len(loads) == len(reader_pes)
@@ -1019,15 +1038,23 @@ def column_lifetimes(slots, geometry, manifest):
             require(not collectors or overlaps[lane] == max(overlaps), "FFN collector misses its main consumer")
             for group, (start, end) in enumerate(zip(cuts[layer], cuts[layer][1:])):
                 if max(low, start) < min(high, end):
+                    publisher, direct = (collector, lane), None
+                    if manifest.get("direct_ffn_spill"):
+                        partners = manifest["gate_columns"][layer]
+                        packet = direct_ffn_packet(layer, cuts[layer], partners, lane, group)
+                        if packet is not None:
+                            direct = partners[packet] - 1 if partners[packet] > 0 else packet
+                            publisher = (direct, None)
                     check(
                         layer,
                         21,
                         collector,
                         group,
-                        (collector, lane),
+                        publisher,
                         {(c, lane) for c in actors[group]},
                         (collector, lane),
                         (high - low) // 32 * 65,
+                        direct,
                     )
                     if chunk_schedule:
                         for core in actors[group]:
@@ -1119,6 +1146,7 @@ def kernel_sync(run, capacity, manifest, coalesced):
     require(roles > 0 and not remainder, "Invalid static kernel synchronization layout")
     files = sorted((run / "transfers").glob("sync-core*-pe*.tsv"))
     require(files, "Kernel sync records missing")
+    placements = output_placements(manifest, pe_count)
     for path in files:
         for line in path.read_text().splitlines():
             beg, end, layer, stage, core, pe, offset, write, value = map(int, line.split())
@@ -1165,6 +1193,7 @@ def kernel_sync(run, capacity, manifest, coalesced):
                     column_groups,
                     manifest.get("output_column_cuts"),
                     output_carry_pes(manifest, pe_count),
+                    placements[layer] if placements else (),
                 )
                 require(
                     word_layer == layer
@@ -1208,13 +1237,7 @@ def kernel_sync(run, capacity, manifest, coalesced):
             )
             softmax_word = role == 2 and manifest.get("cached_attention_exponents")
             deferred_local_clear = (
-                (
-                    manifest.get("output_tail_ranks")
-                    and 7 <= role <= 10
-                    or manifest.get("packed_embedding")
-                    and role == 0
-                    or softmax_word
-                )
+                (placements and 7 <= role <= 10 or manifest.get("packed_embedding") and role == 0 or softmax_word)
                 and write
                 and not value
                 and layer == layer_count - 1
@@ -1245,7 +1268,6 @@ def kernel_sync(run, capacity, manifest, coalesced):
     check_attention_softmax_words(slots, (layer_count, core_count, pe_count, roles), width, manifest)
     observed = slots.keys() | lane_slots.keys()
     output_cuts = manifest.get("output_column_cuts", ())
-    output_tails = manifest.get("output_tail_ranks", ())
     if lane_archive:
         attention_owners = [
             [
@@ -1255,7 +1277,7 @@ def kernel_sync(run, capacity, manifest, coalesced):
                     lane,
                     pe_count,
                     output_cuts,
-                    output_tails[layer] if output_tails else (),
+                    placements[layer] if placements else (),
                 )
                 for lane in range(pe_count)
             ]
@@ -1297,6 +1319,7 @@ def kernel_sync(run, capacity, manifest, coalesced):
             column_groups,
             bool(output_cuts),
             output_carry_pes(manifest, pe_count),
+            placements,
         )
     if head_owned:
         local_projection_lifetimes(lane_slots, layer_count, core_count, pe_count, roles, 6)

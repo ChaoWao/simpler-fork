@@ -24,6 +24,23 @@ def endpoint(label):
     return GLOBAL if label == "Global" else int(label.removeprefix("Core "))
 
 
+def transfer_semantic(args):
+    semantic = [args["layer"], args["stage"]]
+    if "encoding" in args and "fragment_bytes" in args:
+        semantic.append([args["encoding"], args["fragment_bytes"]])
+    if args["category"] == "Embedding broadcast" and "raw_bytes" in args:
+        semantic.append([args["encoding"], args["raw_bytes"]])
+    if "kv_operand" in args:
+        semantic.append(
+            [args["kv_operand"], args.get("prefetched", False), args.get("started_before_softmax_ready", False)]
+        )
+    if "logical_shards" in args:
+        semantic.append([args["logical_shards"], args["activation_rows"]])
+    if args.get("direct_ffn_spill"):
+        semantic.append("producer")
+    return semantic
+
+
 def replay_data(run, trace, core_count):
     layout = read_json(run / "layout.json")
     plan = read_json(run / "phase_names.json")
@@ -52,6 +69,20 @@ def replay_data(run, trace, core_count):
             "upload",
         )
 
+    for copy in layout.get("logits_readbacks", ()):
+        append(
+            copy["begin_ns"] - origin,
+            copy["end_ns"] - origin,
+            -1,
+            "Logits readback",
+            (copy["core_id"], HOST),
+            (HOST, -1),
+            (copy["offset"], None),
+            copy["bytes"],
+            "readback",
+            [copy["token_begin"], copy["token_end"]],
+        )
+
     lanes = {}
     starts = {}
     inline_starts = {}
@@ -70,17 +101,7 @@ def replay_data(run, trace, core_count):
             first = (start, args["task_id"], args["core_id"], args["pe_id"])
             inline_starts[layer] = min(first, inline_starts.get(layer, first))
         elif category == "qwen.transfer":
-            semantic = [args["layer"], args["stage"]]
-            if "encoding" in args and "fragment_bytes" in args:
-                semantic.append([args["encoding"], args["fragment_bytes"]])
-            if args["category"] == "Embedding broadcast" and "raw_bytes" in args:
-                semantic.append([args["encoding"], args["raw_bytes"]])
-            if "kv_operand" in args:
-                semantic.append(
-                    [args["kv_operand"], args.get("prefetched", False), args.get("started_before_softmax_ready", False)]
-                )
-            if "logical_shards" in args:
-                semantic.append([args["logical_shards"], args["activation_rows"]])
+            semantic = transfer_semantic(args)
             append(
                 start,
                 start + round(event["dur"] * 1000),

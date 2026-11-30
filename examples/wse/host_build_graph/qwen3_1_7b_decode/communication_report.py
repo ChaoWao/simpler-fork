@@ -19,8 +19,11 @@ from string import Template
 
 from .gate_projection import (
     FFN_NORM_READY,
+    FFN_SPILL_BYTES,
     GATE_CARRY_READY,
     GATE_PART_DONE,
+    decode_ffn_spill,
+    direct_ffn_packet,
     down_residual_refetches,
     ffn_packet_spans,
     ffn_row_bounds,
@@ -40,6 +43,7 @@ from .output_projection import (
     output_carry_pes,
     output_core,
     output_packet_pes,
+    output_placements,
     output_residual_refetches,
     packed_columns,
     qkv_carry_sizes,
@@ -197,7 +201,7 @@ class Communication:
         self.down_residual_acquires = {}
         self.ffn_slot_publications = {}
         self.output_cuts = self.manifest.get("output_column_cuts", ())
-        self.output_tail_ranks = self.manifest.get("output_tail_ranks", ())
+        self.output_ranks = output_placements(self.manifest, 4)
         self.output_context_slices = self.manifest.get("output_context_slices", False)
         self.output_carry_pes = output_carry_pes(self.manifest, 4)
         self.output_computes = {}
@@ -800,11 +804,16 @@ class Communication:
 
     def attention_owner(self, layer, lane):
         return attention_lane_core(
-            self.layer_root(layer), self.deployed_cores, lane, self.pes, self.output_cuts, self.output_tail(layer)
+            self.layer_root(layer),
+            self.deployed_cores,
+            lane,
+            self.pes,
+            self.output_cuts,
+            self.output_layer_ranks(layer),
         )
 
-    def output_tail(self, layer):
-        return self.output_tail_ranks[layer] if self.output_tail_ranks else ()
+    def output_layer_ranks(self, layer):
+        return self.output_ranks[layer] if self.output_ranks else ()
 
     def output_carry_interval(self):
         field = self.scratch.get("output_column_input", self.scratch["output_input"])
@@ -898,6 +907,8 @@ class Communication:
         ):
             return "Output residual refetch"
         if issuer == dst:
+            if self.manifest.get("direct_ffn_spill") and self.contains("ffn_spill", source, size):
+                return "FFN input gather"
             for field, label in (
                 (
                     "attention_archive",
@@ -1168,12 +1179,14 @@ class Communication:
                     expected[route] = acquired, min(left_clear, right_clear)
         return expected
 
-    def context_input(self, root, core, head, word):
+    def context_input(self, layer, core, head, word):
         cuts = self.output_cuts if self.output_context_slices else ()
         segments = context_segments(cuts, head, word)
         if len(segments) == 1:
             return segments[0]
-        group = (core - root) % self.deployed_cores // (2 * self.pes)
+        rank = (core - self.layer_root(layer)) % self.deployed_cores
+        ranks = self.output_layer_ranks(layer)
+        group = (ranks.index(rank) if ranks else rank // 2) // self.pes
         first, last = cuts[group : group + 2]
         [record] = [row for row in segments if row[0] < last and first < row[1]]
         return record
@@ -1189,7 +1202,7 @@ class Communication:
                 source = (root + head * self.pes) % self.deployed_cores
                 word, _, _, _, clear = self.context_packets[layer, head]
                 for core, pe in context_readers(
-                    self.output_cuts, head, root, self.deployed_cores, self.pes, self.output_tail(layer)
+                    self.output_cuts, head, root, self.deployed_cores, self.pes, self.output_layer_ranks(layer)
                 ):
                     if core == source:
                         continue
@@ -1199,7 +1212,7 @@ class Communication:
                         if self.manifest.get("output_context_chunk_schedule")
                         else min(self.output_computes[layer, core, p][0] for p in range(self.pes))
                     )
-                    _, _, packet_offset, size = self.context_input(root, core, head, word)
+                    _, _, packet_offset, size = self.context_input(layer, core, head, word)
                     route = (
                         layer,
                         "Context gather",
@@ -1236,8 +1249,14 @@ class Communication:
         if group == "Context gather" and "context_packet_bytes" in self.manifest:
             require(size == self.manifest["context_packet_bytes"], "Unexpected attention context packet width")
 
-    def check_ffn_transfer(self, paths, route, begin, end):
-        layer, group = route[:2]
+    def check_ffn_transfer(self, paths, route, begin, end, details):
+        layer, group, _, _, _, source, _, size = route
+        if (
+            group == "FFN input gather"
+            and self.manifest.get("direct_ffn_spill")
+            and self.contains("ffn_spill", source, size)
+        ):
+            details["direct_ffn_spill"] = True
         if self.column_groups and group in ("FFN input gather", "Down BF16 carry"):
             bounds = self.column_paths.pop(route, None)
             require(bounds is not None and bounds[0] <= begin <= end <= bounds[1], f"Invalid {group} at layer {layer}")
@@ -1351,7 +1370,9 @@ class Communication:
                 if self.ffn_stream and group == "FFN activation shard":
                     self.ffn_upload_size(layer, core, do, n, ffn_shards, ffn_uploads, details)
                     observed_size = None
-                self.check_ffn_transfer(ffn_paths, (layer, group, src, dst, pe, so, do, observed_size), beg, end)
+                self.check_ffn_transfer(
+                    ffn_paths, (layer, group, src, dst, pe, so, do, observed_size), beg, end, details
+                )
             if group == "Attention output shard":
                 layout = self.scratch["after_attention"]
                 sink = "DISTRIBUTE_O" if (layer, "DISTRIBUTE_O") in self.execution_cores else "REDUCE_O"
@@ -1938,12 +1959,39 @@ class Communication:
                 clears = [r for r in rows if r[5] and not r[6]]
                 require(len(stores) == len(clears) == 1, "FFN column range publication or reset")
                 start, _, _, _, _, _, raw = stores[0]
-                offset, size = divmod(raw, 1 << 12)
+                packet = (
+                    direct_ffn_packet(layer, cuts, self.gate[layer], lane, group)
+                    if self.manifest.get("direct_ffn_spill")
+                    else None
+                )
+                publisher = (collector, lane)
+                source = collector
+                if packet is not None:
+                    publisher = self.ffn_publisher(layer, packet)
+                    decoded = decode_ffn_spill(raw)
+                    if decoded is None:
+                        raise ValueError("Missing FFN producer slice")
+                    source, offset, size = decoded
+                    require(
+                        source == publisher[0]
+                        and offset + size <= FFN_SPILL_BYTES
+                        and start <= self.ffn_slot_publications[layer, packet],
+                        "Invalid FFN producer slice",
+                    )
+                    self.sync["direct_ffn_ranges"] += 1
+                    src = self.scratch["ffn_spill"]["offset"] + layer * FFN_SPILL_BYTES + offset
+                else:
+                    offset, size = divmod(raw, 1 << 12)
+                    require(
+                        self.ffn_collector_acquires[layer, lane] <= start and offset + size <= (high - low) // 32 * 65,
+                        "Invalid packed FFN column range",
+                    )
+                    src = archive["offset"] + width * self.ffn_source_slot_bytes + offset
                 require(
-                    stores[0][2:4] == clears[0][2:4] == (collector, lane)
-                    and self.ffn_collector_acquires[layer, lane] <= start <= clears[0][0]
-                    and records * 46 <= size <= records * 65
-                    and offset + size <= (high - low) // 32 * 65,
+                    stores[0][2:4] == publisher
+                    and clears[0][2:4] == (collector, lane)
+                    and start <= clears[0][0]
+                    and records * 46 <= size <= records * 65,
                     "Invalid FFN column range",
                 )
                 receives = [r for r in rows if not r[5]]
@@ -1955,20 +2003,28 @@ class Communication:
                 for begin, acquired, core, pe, task, _, observed in receives:
                     require(start <= acquired <= clears[0][0] and observed == raw, "FFN column range lifetime")
                     self.ffn_acquires[layer, core, pe] = acquired
-                    if core != collector:
-                        src = archive["offset"] + width * self.ffn_source_slot_bytes + offset
+                    if core != source:
                         dst = panel["offset"] + lane * (panel["bytes"] // self.pes)
-                        self.column_paths[layer, "FFN input gather", collector, core, pe, src, dst, size] = (
+                        self.column_paths[layer, "FFN input gather", source, core, pe, src, dst, size] = (
                             acquired,
                             clears[0][0],
                         )
+                    elif packet is not None:
+                        self.sync["direct_ffn_local_reads"] += 1
                     self.add(
                         begin,
                         core,
                         pe,
-                        "Wait for FFN column range",
+                        "Wait for FFN producer slice" if packet is not None else "Wait for FFN column range",
                         "qwen.wait",
-                        {"layer": layer, "task_id": task, "column_group": group, "payload_bytes": size},
+                        {
+                            "layer": layer,
+                            "task_id": task,
+                            "column_group": group,
+                            "collector_band": lane,
+                            "payload_bytes": size,
+                            "source_core": source,
+                        },
                         "X",
                         dur=(acquired - begin) / 1000,
                     )
@@ -2138,7 +2194,14 @@ class Communication:
         for layer in self.manifest["layers"]:
             root = self.layer_root(layer)
             for rank in range(len(self.execution_cores[layer, "QKV"])):
-                width = output_packet_pes(rank, self.pes, self.column_groups, self.output_cuts, self.output_carry_pes)
+                width = output_packet_pes(
+                    rank,
+                    self.pes,
+                    self.column_groups,
+                    self.output_cuts,
+                    self.output_carry_pes,
+                    self.output_layer_ranks(layer),
+                )
                 if not width:
                     continue
                 core = (root + rank) % self.deployed_cores
@@ -2295,7 +2358,7 @@ class Communication:
             rows = words.pop((layer, 18, leader, 0), [])
             if self.output_cuts:
                 readers = context_readers(
-                    self.output_cuts, head, root, self.deployed_cores, self.pes, self.output_tail(layer)
+                    self.output_cuts, head, root, self.deployed_cores, self.pes, self.output_layer_ranks(layer)
                 )
             if self.paired_context or self.output_cuts:
                 reads, last = self.context_packet_sync(rows, layer, head, writers, readers, reset)
@@ -2306,8 +2369,13 @@ class Communication:
                 self.context_acquires[layer, core, pe, leader] = end
                 args = {"layer": layer, "task_id": task, "kv_head": head}
                 if self.paired_context or self.output_cuts:
-                    first, last, _, size = self.context_input(root, core, head, value)
-                    args.update(payload_bytes=size, input_columns=[first, last])
+                    first, last, _, size = self.context_input(layer, core, head, value)
+                    args.update(
+                        payload_bytes=size, input_columns=[first, last], source_core=leader, local=core == leader
+                    )
+                    if core == leader:
+                        self.sync["context_local_reads"] += 1
+                        self.sync["context_local_payload_bytes"] += size
                 else:
                     args["observed_pes"] = value
                 self.add(
@@ -2348,7 +2416,7 @@ class Communication:
             for group, (first, last) in enumerate(zip(self.output_cuts, self.output_cuts[1:])):
                 lanes = (last - 1) // CONTEXT_HEAD_COLUMNS - first // CONTEXT_HEAD_COLUMNS + 1
                 for lane in range(self.pes):
-                    core = output_core(root, self.deployed_cores, group, lane, self.pes, self.output_tail(layer))
+                    core = output_core(root, self.deployed_cores, group, lane, self.pes, self.output_layer_ranks(layer))
                     waits = self.output_carry_sync(words, layer, root, group, lane, core)
                     reads = self.output_context_reads(layer, core, lanes, signals, roles) if scheduled else {}
                     for pe in range(self.pes):
@@ -2363,7 +2431,7 @@ class Communication:
     def output_carry_sync(self, words, layer, root, group, lane, core):
         if not group:
             return {}
-        source = output_core(root, self.deployed_cores, group - 1, lane, self.pes)
+        source = output_core(root, self.deployed_cores, group - 1, lane, self.pes, self.output_layer_ranks(layer))
         if self.output_carry_pes < self.pes:
             return self.partial_output_carry_sync(words, layer, source, core)
         pe, assembled, reset = self.packet_uploads[layer, source]
@@ -2826,7 +2894,7 @@ class Communication:
             self.pes,
             self.qkv_cuts,
             self.output_cuts,
-            self.output_tail(layer),
+            self.output_layer_ranks(layer),
         )
         reads = self.qkv_refetch_words.pop((layer, lane), [])
         require(
@@ -3159,7 +3227,14 @@ class Communication:
                 slot = word % self.pes
                 rank = (core - self.layer_root(layer)) % self.deployed_cores
                 width = (
-                    output_packet_pes(rank, self.pes, self.column_groups, self.output_cuts, self.output_carry_pes)
+                    output_packet_pes(
+                        rank,
+                        self.pes,
+                        self.column_groups,
+                        self.output_cuts,
+                        self.output_carry_pes,
+                        self.output_layer_ranks(layer),
+                    )
                     if role == 15
                     else self.pes
                 )
@@ -3208,7 +3283,7 @@ class Communication:
             softmax_word = role == 2 and self.manifest.get("cached_attention_exponents")
             local_clear = (
                 (
-                    self.output_tail_ranks
+                    self.output_ranks
                     and 7 <= role <= 10
                     or self.manifest.get("packed_embedding")
                     and role == 0

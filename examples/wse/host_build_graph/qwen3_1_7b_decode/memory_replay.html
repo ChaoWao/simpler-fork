@@ -150,7 +150,7 @@ const focus = ['Embedding broadcast', 'QKV gather', 'QKV BF16 carry', 'KV append
   'Attention output shard', 'Attention residual broadcast',
   'Attention archive shard', 'Attention archive read', 'Attention residual slice', 'Gate/up BF16 carry', 'Attention residual read for Down',
   'FFN activation shard', 'FFN input gather', 'Down BF16 carry', 'FFN output shard', 'Hidden archive read', 'Down reduction',
-  'Candidate gather'];
+  'Candidate gather', 'Logits readback'];
 const groups = new Set([...focus, 'KV read', 'Hidden broadcast']);
 const slider = byId('slider');
 const jump = byId('jump');
@@ -185,6 +185,8 @@ for (const label of focus) {
   const entry = [...first].find(([key]) => key.endsWith(':' + label));
   if (entry) jump.add(new Option(label, entry[1]));
 }
+const firstProducerSlice = rows.findIndex(row => categories[row[3]] === 'FFN input gather' && row[12]?.[2] === 'producer');
+if (firstProducerSlice >= 0) jump.add(new Option('FFN producer slice', firstProducerSlice + 1));
 for (const [layer, position] of [...firstLayer].sort(([a], [b]) => a - b)) {
   jump.add(new Option('Layer ' + layer, position));
 }
@@ -269,6 +271,9 @@ function rowDetails(record) {
     const [count, [first, stop]] = semantic[2];
     result.push(['Logical shards', count], ['Activation rows', '[' + first + ', ' + stop + ')']);
   }
+  if (categories[type] === 'FFN input gather' && semantic?.[2] === 'producer') {
+    result.push(['Route', 'Gate/up producer → Down']);
+  }
   if (categories[type] === 'Down BF16 carry') {
     result.push(['Destination PEs', '0–3'], ['Encoding', bytes < 1024 ? 'Packed BF16' : 'BF16']);
   }
@@ -277,6 +282,10 @@ function rowDetails(record) {
   }
   result.push(['Clock', (start / 1e6).toFixed(6) + ' to ' + (end / 1e6).toFixed(6) + ' ms']);
   if (operation === 'upload') result.push(['Interface', 'worker.copy_to()']);
+  if (operation === 'readback') {
+    result.push(['Interface', 'worker.copy_from()'], ['Encoding', 'BF16'],
+      ['Token IDs', '[' + format.format(semantic[0]) + ', ' + format.format(semantic[1]) + ')']);
+  }
   return result;
 }
 
@@ -304,13 +313,14 @@ function render(position) {
   }
   byId('global').textContent = index >= deployed.get(GLOBAL) ? 'KV deployed' : 'KV waiting for upload';
   const stage = step ? 'Layer ' + (semantic?.[0] ?? step.layer) + ' · T' + task + ' · ' +
-    (semantic?.[1] ?? step.name) : 'Deployment';
+    (semantic?.[1] ?? step.name) : operation === 'readback' ? 'Readback' : 'Deployment';
   const head = step?.kv_head === undefined ? '' : ' · KV head ' + step.kv_head;
   byId('position').textContent = format.format(index) + ' / ' + format.format(rows.length) + ' · ' + stage + head;
   byId('event-title').textContent = operation === 'upload' ? 'Host → ' + name(destination) :
     category ?? 'Host holds the initial data';
   byId('description').textContent = descriptions[category] ?? (operation === 'upload' ?
-    'The worker uploads the recorded deployment image into the destination window.' : '');
+    'The worker uploads the recorded deployment image into the destination window.' : operation === 'readback' ?
+    'The Host reads the Core’s BF16 logits and widens them to FP32.' : '');
   byId('details').replaceChildren(...rowDetails(record).flatMap(([key, value]) => {
     const term = document.createElement('dt'), definition = document.createElement('dd');
     term.textContent = key;
