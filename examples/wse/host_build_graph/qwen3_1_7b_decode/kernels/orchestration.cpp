@@ -87,6 +87,7 @@ extern "C" void aicpu_orchestration_entry(const ChipTaskArgs &a) {
     unsigned predecessor_count = 0;
     const int64_t end = end_layer > start_layer + 1 ? O_FFN_DOWN + 1 : stop;
     for (int64_t phase = first; phase < end; ++phase) {
+        if (start_layer == 0 && end_layer > 1 && phase == ATTENTION) continue;
         std::array<TaskId, KV_HEADS> submitted{};
         if (phase == QKV || phase == ATTENTION) {
             const bool match_head = phase == ATTENTION && predecessor_count == KV_HEADS;

@@ -171,6 +171,53 @@ inline unsigned encode_codes(const uint16_t *src, uint8_t *out, unsigned base) {
     static_assert(Count % 8 == 0 && (Bits == 3 || Bits == 4));
     out[0] = NibbleEscape ? STREAM_NIBBLE_ESCAPE : Bits;
     out[1] = base;
+    const auto append_escape = [&](unsigned exp) {
+        if constexpr (NibbleEscape) {
+            const unsigned code = exp == 0 ? 15 : exp < base ? exp + 8 - base : exp + 1 - base;
+            if (exceptions++ % 2) *outliers++ |= code << 4;
+            else *outliers = code;
+        } else {
+            *outliers++ = exp;
+        }
+    };
+#if defined(__aarch64__)
+    if constexpr (Count >= 128) {
+        using Words = uint32_t __attribute__((vector_size(16)));
+        using Lanes = uint16_t __attribute__((vector_size(16)));
+        using Halfwords = uint16_t __attribute__((vector_size(8)));
+        using Bytes = uint8_t __attribute__((vector_size(8)));
+        const Words low_shifts{0, Bits, 2 * Bits, 3 * Bits};
+        const Words high_shifts{4 * Bits, 5 * Bits, 6 * Bits, 7 * Bits};
+        const uint16_t first = base;
+        constexpr uint32_t escape_positions = Bits == 3 ? 0x249249 : 0x11111111;
+        for (unsigned block = 0; block < Count; block += 8) {
+            Lanes words;
+            std::memcpy(&words, src + block, sizeof(words));
+            const auto deltas = ((words >> 7) & uint16_t(255)) - first;
+            const auto clipped = static_cast<Lanes>(deltas > uint16_t(escape));
+            const auto codes8 = (deltas & ~clipped) | (clipped & uint16_t(escape));
+            const Halfwords low = __builtin_shufflevector(codes8, codes8, 0, 1, 2, 3);
+            const Halfwords high = __builtin_shufflevector(codes8, codes8, 4, 5, 6, 7);
+            const auto lo = __builtin_convertvector(low, Words) << low_shifts;
+            const auto hi = __builtin_convertvector(high, Words) << high_shifts;
+            const auto parts = lo | hi;
+            const uint32_t packed = parts[0] | parts[1] | parts[2] | parts[3];
+            const auto sig = __builtin_convertvector(((words >> 8) & uint16_t(128)) | (words & uint16_t(127)), Bytes);
+            std::memcpy(out + 2 + block, &sig, sizeof(sig));
+            for (unsigned byte = 0; byte < Bits; ++byte)
+                *codes++ = packed >> (8 * byte);
+            uint32_t marks = packed;
+            for (unsigned bit = 1; bit < Bits; ++bit)
+                marks &= packed >> bit;
+            marks &= escape_positions;
+            while (marks) {
+                append_escape(exponent(src[block + static_cast<unsigned>(__builtin_ctz(marks)) / Bits]));
+                marks &= marks - 1;
+            }
+        }
+        return outliers - out + exceptions % 2;
+    }
+#endif
     for (unsigned block = 0; block < Count; block += 8) {
         uint32_t packed = 0;
         for (unsigned lane = 0; lane < 8; ++lane) {
@@ -178,13 +225,7 @@ inline unsigned encode_codes(const uint16_t *src, uint8_t *out, unsigned base) {
             const unsigned exp = exponent(src[i]);
             unsigned delta = exp - base;
             if (delta >= escape) {
-                if constexpr (NibbleEscape) {
-                    const unsigned code = exp == 0 ? 15 : exp < base ? exp + 8 - base : exp + 1 - base;
-                    if (exceptions++ % 2) *outliers++ |= code << 4;
-                    else *outliers = code;
-                } else {
-                    *outliers++ = exp;
-                }
+                append_escape(exp);
                 delta = escape;
             }
             out[2 + i] = (src[i] & 0x7f) | ((src[i] >> 8) & 0x80);

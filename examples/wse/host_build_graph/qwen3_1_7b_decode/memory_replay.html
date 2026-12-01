@@ -91,7 +91,7 @@ const node = endpoint => byId('memory' + (endpoint < 0 ? endpoint : '-' + (endpo
 const format = new Intl.NumberFormat('en-US');
 const hex = offset => '0x' + offset.toString(16);
 const descriptions = {
-  'Embedding broadcast': 'The token’s embedding owner sends the vector to each Core that computes its first-layer projections.',
+  'Embedding broadcast': 'The token’s embedding owner sends the selected input columns to each Core that computes its first-layer projections.',
   'Context gather': output_context_slices
     ? 'The output-projection PE reads the packed Context columns used by its core. Heads that span two groups have one record per group.'
     : output_column_cuts.length
@@ -187,8 +187,15 @@ for (const label of focus) {
 }
 const firstEarlyKey = rows.findIndex(row => categories[row[3]] === 'KV read' && row[12]?.[2]?.[4]);
 if (firstEarlyKey >= 0) jump.add(new Option('K prefix prefetch', firstEarlyKey + 1));
+const firstEarlyValue = rows.findIndex(row => categories[row[3]] === 'KV read' && row[12]?.[2]?.[5]);
+if (firstEarlyValue >= 0) jump.add(new Option('V prefix prefetch', firstEarlyValue + 1));
 const firstProducerSlice = rows.findIndex(row => categories[row[3]] === 'FFN input gather' && row[12]?.[2] === 'producer');
 if (firstProducerSlice >= 0) jump.add(new Option('FFN producer slice', firstProducerSlice + 1));
+const firstLocalFfn = rows.findIndex(row => categories[row[3]] === 'FFN input gather' && Array.isArray(row[12]?.[2]));
+if (firstLocalFfn >= 0) jump.add(new Option('Local FFN rows reused', firstLocalFfn + 1));
+const firstReorderedFfn = rows.findIndex(row => categories[row[3]] === 'FFN input gather' &&
+  Array.isArray(row[12]?.[2]) && row[12][2][2] != null);
+if (firstReorderedFfn >= 0) jump.add(new Option('Reordered FFN packet', firstReorderedFfn + 1));
 const firstTrimmedUpload = rows.findIndex(row => categories[row[3]] === 'FFN activation shard' && row[12]?.[2]?.[2]);
 if (firstTrimmedUpload >= 0) jump.add(new Option('Trimmed FFN upload', firstTrimmedUpload + 1));
 for (const [layer, position] of [...firstLayer].sort(([a], [b]) => a - b)) {
@@ -265,15 +272,21 @@ function rowDetails(record) {
     }
   }
   if (categories[type] === 'Embedding broadcast' && semantic?.[2]) {
-    const [encoding, raw] = semantic[2];
+    const [encoding, raw, lanes, columns] = semantic[2];
     result.push(['Encoding', encoding], ['Unpacked vector', format.format(raw) + ' B']);
+    if (lanes) result.push(['Embedding lanes', lanes.join(', ')]);
+    if (columns) result.push(['Embedding columns', columns.map(([first, stop]) => '[' + first + ', ' + stop + ')').join(' · ')]);
   }
   if (categories[type] === 'KV read' && semantic?.[2]) {
-    const [operand, prefetched, early, tokens, beforeQueries] = semantic[2];
+    const [operand, prefetched, early, tokens, beforeQueries, beforeScores] = semantic[2];
     result.push(['KV operand', operand]);
     if (tokens) result.push(['Token positions', '[' + tokens[0] + ', ' + tokens[1] + ')']);
     if (beforeQueries) result.push(['Prefetch', 'Read before both queries were ready']);
-    if (prefetched) result.push(['Prefetch', early ? 'Started before softmax was ready' : 'Before softmax acquire']);
+    if (prefetched) {
+      const timing = beforeScores ? 'Started before all scores were ready' :
+        early ? 'Started before softmax was ready' : 'Before softmax acquire';
+      result.push(['Prefetch', timing]);
+    }
   }
   if (categories[type] === 'Gate/up BF16 carry') {
     const [encoding, fragments] = semantic?.[2] ?? ['BF16', []];
@@ -284,6 +297,12 @@ function rowDetails(record) {
     const [count, [first, stop], collectorRows] = semantic[2];
     result.push(['Logical shards', count], ['Activation rows', '[' + first + ', ' + stop + ')']);
     if (collectorRows) result.push(['Rows sent to collector', '[' + collectorRows[0] + ', ' + collectorRows[1] + ')']);
+  }
+  if (categories[type] === 'FFN input gather' && Array.isArray(semantic?.[2])) {
+    const [[first, stop], omitted, firstPackedRow] = semantic[2];
+    result.push(['Local FFN rows reused', '[' + first + ', ' + stop + ')'],
+      ['Remote bytes avoided', format.format(omitted) + ' B']);
+    if (firstPackedRow != null) result.push(['First row in collector packet', format.format(firstPackedRow)]);
   }
   if (categories[type] === 'FFN input gather' && semantic?.[2] === 'producer') {
     result.push(['Route', 'Gate/up producer → Down']);

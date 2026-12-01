@@ -26,7 +26,9 @@ python -m "$module.memory_replay" --run "$run" --output "$view" &&
 
 Return both absolute paths and keep the files together. The HTML embeds the replay data. Position ranges are half-open and relative to the named memory window. The Host upload and logits readback records mark `worker.copy_to()` and `worker.copy_from()`. PE-private buffers can lack a window offset.
 
-Count a copy as cross-Core when both endpoints are Local SRAM and their Core IDs differ. Sum measured payload bytes, including the actual packed size of carried records. Global KV traffic, Host copies and synchronization have separate categories. This replay draws explicit application copies and calendar synchronization. Some direct local input accesses appear as derived compute intervals in Perfetto. Individual loads and stores require the instruction-level workflow.
+For example, jump to **FFN input gather** and check the issuer, operation and both ranges. The receiving PE issues the read. If both endpoints are Local SRAM and their Core IDs differ, count the recorded length once as cross-Core payload. Use the packed length shown in the record. Global KV traffic, Host copies and synchronization have separate categories. **Local FFN rows reused**, when present, shows which rows were already available on the receiving Core and the packed bytes that read skipped.
+
+The replay draws explicit application copies and calendar synchronization. Some direct local input accesses appear as derived compute intervals in Perfetto. Use the instruction-level workflow to inspect individual loads and stores. Use timestamps to inspect ordering and overlap within the simulated run. They include CPU scheduling and capture overhead.
 
 ## Capture Qwen decode
 
@@ -43,7 +45,7 @@ SIMPLER_BUILD_RUNTIMES=host_build_graph python -m pip install \
 
 After switching commits, an editable install may fail with `_task_interface was built from … but this source tree is at …`. Run the WSE build command above again in the same virtual environment before capturing.
 
-Set `model` to the original BF16 checkpoint directory with `config.json`, tokenizer files, `README.md` containing the model card used for the input prefix, and the weight files listed by `model.safetensors.index.json`. The example uses 36 cores with four PEs each. Reuse a reference cache from that checkpoint for both inputs. Use a fresh output directory for each capture.
+Set `model` to the original BF16 checkpoint directory with `config.json`, tokenizer files, `README.md` containing the model card used for the input prefix, and the weight files listed by `model.safetensors.index.json`. The example uses 36 cores with four PEs each. Reuse a reference cache from that checkpoint for both inputs. Use a fresh output directory for each capture so the animation and swimlane share one execution.
 
 ```bash
 module=examples.wse.host_build_graph.qwen3_1_7b_decode

@@ -7,19 +7,26 @@ Follow the [WSE memory DFX skill](../../../../.claude/skills/wse-memory-dfx/SKIL
 ## Placement and synchronization
 
 The embedding core divides the 32 QKV destinations among its four PEs.
-Each PE packs one BF16 lane and computes its RMS partial. Each transfer
-carries all four lane records and the shared RMS scale. The receiving PEs
-decode and normalize their own lanes. The packet staging and inbox use the
+Each PE packs one BF16 lane and computes its RMS partial. Every packet
+carries the shared RMS scale and the columns used by the destination's QKV
+projection and final Output residual add. The lane crossing the QKV split
+at column 888 has two separately packed records. The replay lists the
+column ranges on each copy. The packet staging and inbox use the
 fixed-record archive space within each Core's scratch.
-The 32 QKV cores form eight
-sets, one per KV head. In the first layer, the four cores in each set own the
-complete Q0, Q1, K and V projections, with 32 rows per PE. The last PE to
-finish its local projection prepares that head. The K owner applies RMS
-normalization and rotary position encoding before appending to Global, and
-the V owner appends its projection directly. The Q0 owner also runs
-attention and fetches one prepared Q1 from its neighbor.
 
-One decoder task spans all 28 layers. After the initial Attention stage,
+Each KV head uses one pair of cores for Q0 and Q1 and one pair for K and V,
+with 32 rows per PE. The first core computes the columns before the BF16
+rounding boundary and sends its carry to the second core. The receiving PEs
+compute their own K blocks and apply the carry in column order. The last
+PE prepares both heads. The K and V pair appends both heads to Global.
+The Q0 and Q1 pair runs attention using its two locally prepared queries.
+Each first-layer head uses one calendar Group for both QKV and Attention.
+The Attention PEs continue inside the Group. The producer publishes one
+readiness word for both queries, and K and V each have their own word.
+The swimlane shows both stages on their issuing PEs. The full decode
+calendar contains one Embedding task, eight head Groups and one decoder task.
+
+The decoder task spans all 28 layers. After the first-layer head Groups,
 each PE advances inside that task using the readiness words for its inputs.
 Each head group stores one lossless packed Context record in its own SRAM.
 The 16 output-projection cores form four K-column groups with four 512-row
@@ -49,7 +56,9 @@ and Down have separate scratch intervals when they share a Core.
 Single-layer diagnostics use row shards and the 53-byte Context records.
 
 In full decode, each Attention and Down residual owner packs and publishes
-its 512 BF16 values independently. The Attention lane that publishes the
+its 512 BF16 values independently. The PE that writes the last shard of
+that lane packs the completed rows and publishes their byte count. The
+swimlane places the packing span on that PE. The Attention lane that publishes the
 last RMS partial combines the four partials in lane order, then publishes
 the scale before packing its residual. The Down residual scale is reduced
 by the lane 0 owner. Consumers copy and decode their lane before checking
@@ -99,6 +108,19 @@ range, including blocks shared at an unaligned Down cut. The Down PE can
 acquire the direct range while the collector waits for the other packets.
 The replay's **FFN producer slice** and **Trimmed FFN upload** jumps show both paths.
 
+When a Down core already produces the first or last records in a remote
+collector range, it reuses those rows and fetches the remaining records in one
+copy. Paired Gate/up writes the reused rows into the Down input buffer while
+packing the collector upload. Down decodes a fully local archive in place.
+The replay's **Local FFN rows reused** jump shows the reused row range and
+the number of packed bytes skipped by the remote read.
+For a collector with one packed range, the Host can start the packet at
+an interior producer boundary. The collector wraps the producer slot
+order in the same buffer. This places more locally produced rows at the
+packet edges, so each Down PE can still fetch its remaining rows in one
+copy. The **Reordered FFN packet** jump shows the first packed row and
+the local rows that the receiver skipped.
+
 Every group contains four cores with 512 output rows each. The column boundaries
 fall on the 324-column rounding boundaries, and a packed input block that crosses
 a boundary can serve both neighboring groups. Each core fetches only the packed
@@ -121,15 +143,15 @@ force a Gate/up pair to give up its local Attention input. The selected cores ar
 `hidden_archive_cores` in the capture manifest. Single-layer diagnostics
 use row shards and fixed-size compressed packets.
 
-After layer 0, QKV and Attention also run inside the decoder task. Each head
-places Q0 and Q1 on one pair of cores and K and V on another. Each pair
-partitions the weights at column 888, a BF16 accumulation boundary. The
-Down owner packs the split residual lane into two records. Each QKV core
+After layer 0, QKV and Attention also run inside the decoder task. The
+Down owner packs the residual lane split at column 888 into two records.
+Each QKV core
 reads only the columns it uses and computes its K blocks when the local
 inputs are ready. A PE loads each input Tile once for its Q0/Q1 or K/V
 projections. The paired Gate/up path shares its input Tile in the same
 way. Each projection uses its own FP32 accumulator and keeps its K-block
-rounding order. The peak Tile allocation is eight slots and 40 KiB per PE.
+rounding order. TLOAD reads the input and strided weights from their deployed
+Local SRAM views. The peak Tile allocation is eight slots and 40 KiB per PE.
 QKV and vocabulary consumers reuse the raw BF16 rows
 on their own Core when the Down archive is local. The first core packs each PE's BF16 rows independently and
 sends one carry for both projections. Fragment lengths travel in the shared
@@ -144,18 +166,20 @@ already holds columns 888–1023. PE 3 packs them before waiting for its
 incoming carry. The group attaches them to the existing carry for PE 2
 and PE 3, which each restore their own rows at the destination. The replay
 reports the residual columns and measured suffix bytes on that copy.
-Each Attention PE uses one 128-row Local SRAM buffer. After the first
-layer, the PEs prefetch their entire K prefix before acquiring the Q0 and
-Q1 operands for scoring. Each PE copies its contiguous prefix in one
+Each Attention PE uses one 128-row Local SRAM buffer. In full decode,
+the PEs prefetch their entire K prefix before acquiring the Q0 and Q1
+operands for scoring. Each PE copies its contiguous prefix in one
 transfer. The new token waits for its own K or V append and reuses the
 buffer after the prefix has been consumed. In full decode, two PEs each
-compute one query head's exponentials and denominator in token order
-while the other two prefetch their V prefixes. Each PE converts a BF16
+wait for all four score slices and compute one query head's exponentials
+and denominator in token order. The other two prefetch their V prefixes as
+soon as their own scores are published. The replay's **V prefix prefetch**
+jump opens an observed read that began before the last score publication.
+Each PE converts a BF16
 K or V element to FP32 once for both query heads. The queries keep separate
 accumulators and their original reduction and rounding order. The replay
 identifies the token ranges of the measured pages and which K pages were
-read before both queries were ready. Each first-layer attention task depends
-on its QKV Group in the calendar. The vocabulary and token
+read before both queries were ready. The vocabulary and token
 selection stages also run inside the decoder task. Each vocabulary PE reads its
 final residual lane as soon as that lane is ready. The last PE on each
 core publishes the core's best candidate. The selecting PE on the layer
@@ -166,9 +190,10 @@ uses variable-length context, residual and Gate/up records. They store the
 original signs and fractions with three- or four-bit exponent deltas.
 The three-bit format can use four-bit offsets for
 nearby outliers and a dedicated code for a zero exponent. Other outliers use
-literal exponents. The AArch64 CPU simulator decodes eight fixed-width
-exponents together, then applies the literal exponents at their recorded
-positions. The encoder compares two adjacent three-bit exponent windows
+literal exponents. The AArch64 CPU simulator encodes long records and
+decodes records eight fixed-width exponents at a time. Literal exponents
+are processed separately in lane order. The encoder compares two adjacent
+three-bit exponent windows
 and uses the smaller representation. It checks the four-bit window
 when its minimum size can improve on the selected three-bit record. Blocks
 that do not compress are carried inline as raw BF16.

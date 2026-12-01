@@ -29,7 +29,14 @@ def transfer_semantic(args):
     if "encoding" in args and "fragment_bytes" in args:
         semantic.append([args["encoding"], args["fragment_bytes"]])
     if args["category"] == "Embedding broadcast" and "raw_bytes" in args:
-        semantic.append([args["encoding"], args["raw_bytes"]])
+        semantic.append(
+            [
+                args["encoding"],
+                args["raw_bytes"],
+                args.get("embedding_lanes"),
+                args.get("embedding_columns"),
+            ]
+        )
     if "kv_operand" in args:
         semantic.append(
             [
@@ -38,12 +45,15 @@ def transfer_semantic(args):
                 args.get("started_before_softmax_ready", False),
                 args.get("kv_tokens"),
                 args.get("before_queries_ready", False),
+                args.get("started_before_all_scores_ready", False),
             ]
         )
     if "residual_bytes" in args:
         semantic.append([args["residual_columns"], args["residual_bytes"]])
     if "logical_shards" in args:
         semantic.append([args["logical_shards"], args["activation_rows"], args.get("collector_rows")])
+    if "local_ffn_rows" in args:
+        semantic.append([args["local_ffn_rows"], args["local_ffn_bytes"], args.get("ffn_collector_first_row")])
     if args.get("direct_ffn_spill"):
         semantic.append("producer")
     return semantic

@@ -118,6 +118,7 @@ struct Metadata {
     int8_t gate_partners[LAYERS][CORES];
     uint8_t ffn_collectors[LAYERS][PES];
     uint8_t down_tail_ranks[LAYERS][PES];
+    uint8_t ffn_first_shards[LAYERS][PES];
 };
 static_assert(sizeof(Metadata) <= METADATA_BYTES);
 

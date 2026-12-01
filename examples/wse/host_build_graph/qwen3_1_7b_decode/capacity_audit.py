@@ -32,6 +32,7 @@ from .gate_projection import (
     down_collectors,
     down_group_cores,
     down_residual_refetches,
+    ffn_first_shards,
     ffn_packet_spans,
     ffn_row_bounds,
     gate_carry_fragments,
@@ -58,6 +59,7 @@ from .output_projection import (
     qkv_carry_sizes,
     qkv_columns,
     qkv_input_span,
+    residual_source_row,
 )
 
 
@@ -153,11 +155,11 @@ def output_weight_coverage(name, shards, shape, cuts, ranks):
     require(observed == expected, f"{name} output tile placement")
 
 
-def qkv_weight_placement(names, core_count, qkv_cuts):
+def qkv_weight_placement(names, core_count, qkv_cuts, first_partitioned):
     for layer in range(28):
         prefix = f"model.layers.{layer}.self_attn."
         root_core = (4 * layer + layer % 4) % core_count
-        partitioned = qkv_cuts and layer > 0
+        partitioned = qkv_cuts and layer >= first_partitioned
         for projection, lane, width in (("q", 0, 2), ("k", 2, 1), ("v", 3, 1)):
             if partitioned:
                 pair = 0 if projection == "q" else 2
@@ -233,6 +235,7 @@ def checkpoint(root, reference, layout, manifest):
     output_cuts = manifest.get("output_column_cuts", ())
     placements = output_placements(manifest, 4)
     qkv_cuts = manifest.get("qkv_column_cuts", ())
+    first_partitioned = int(not manifest.get("embedding_qkv_columns", False))
     gate = manifest.get("gate_columns", ())
     gate_cut = manifest.get("gate_column_split", 0)
     if gate:
@@ -285,7 +288,9 @@ def checkpoint(root, reference, layout, manifest):
             ranks = placements[int(name.split(".")[2])] if placements else ()
             output_weight_coverage(name, shards, shape, output_cuts, ranks)
             continue
-        partitioned_qkv = bool(qkv_cuts and name.startswith("model.layers.") and int(name.split(".")[2]) > 0)
+        partitioned_qkv = bool(
+            qkv_cuts and name.startswith("model.layers.") and int(name.split(".")[2]) >= first_partitioned
+        )
         if partitioned_qkv and name.endswith(
             ("self_attn.q_proj.weight", "self_attn.k_proj.weight", "self_attn.v_proj.weight")
         ):
@@ -312,7 +317,7 @@ def checkpoint(root, reference, layout, manifest):
             cursor = end
         require(cursor == shape[axis], f"{name} missing tail")
     if head_owned:
-        qkv_weight_placement(names, len(layout["cores"]), qkv_cuts)
+        qkv_weight_placement(names, len(layout["cores"]), qkv_cuts, first_partitioned)
     prefix = reference / "prefix.safetensors"
     base, data = header(prefix)
     ids = data["input_ids"]
@@ -557,9 +562,12 @@ def calendars(run, cores, layout, hw, reserve, resident=False, tail=False):
     }
 
 
-def packed_archive_rows(rows, shards, owner, lane, consumers, max_bytes, extra_readers=(), cuts=()):
+def packed_archive_rows(
+    rows, shards, owner, lane, consumers, max_bytes, extra_readers=(), cuts=(), *, last_writer=False
+):
+    source = residual_source_row(rows, shards, owner, lane, last_writer)
     stores = [r for r in rows if r[4] and r[5] > shards]
-    require(len(stores) == 1 and stores[0][2:4] == (owner, lane), "Invalid packed archive publisher")
+    require(len(stores) == 1 and stores[0][2:4] == source[2:4], "Invalid packed archive publisher")
     ready, _, _, _, _, size = stores[0]
     if cuts:
         width = cuts[-1] // 4
@@ -575,8 +583,13 @@ def packed_archive_rows(rows, shards, owner, lane, consumers, max_bytes, extra_r
         and all(ready <= r[1] <= clears[0] and r[5] == size for r in receives),
         "Packed archive consumers or lifetime",
     )
-    source = [r for r in rows if not r[4] and r[5] == shards]
-    require(len(source) == 1 and source[0][2:4] == (owner, lane) and source[0][1] <= ready, "Packed before sources")
+    require(source[1] <= ready <= clears[0], "Packed archive publication outside its source lifetime")
+    if last_writer:
+        writes = [r for r in rows if r[4] and 0 < r[5] <= shards]
+        require(
+            len(writes) == shards and {r[2:4] for r in writes} == {(owner, pe) for pe in range(shards)},
+            "Residual shards were written by unexpected PEs",
+        )
     return [r for r in rows if r[5] <= shards]
 
 
@@ -597,6 +610,7 @@ def archive_lanes(
     ffn_coalesced = manifest.get("ffn_coalesced_upload", False)
     hidden_owners = manifest.get("hidden_archive_cores", ())
     attention = role == 13
+    last_writer = attention and manifest.get("residual_last_writer", False)
     band_width = cores // pes
     shards = (16 // pes if coalesced else 16) if attention else band_width
     for layer in range(layers):
@@ -624,8 +638,10 @@ def archive_lanes(
                     down_tail = hidden_owners[layer] if hidden_owners else down_group_cores(layer, pes - 1)
                     extra = down_residual_refetches(down_tail[lane], gate[layer], cut, lane).keys()
                     cuts = (0, cut, 2048)
-                rows = packed_archive_rows(rows, shards, collector, lane, readers, packed_bytes, extra, cuts)
-                readers = {collector}
+                rows = packed_archive_rows(
+                    rows, shards, collector, lane, readers, packed_bytes, extra, cuts, last_writer=last_writer
+                )
+                readers = set() if last_writer else {collector}
             writes = [(a, value) for a, _, _, _, store, value in rows if store and value]
             reads = [(b, core, pe, value) for _, b, core, pe, store, value in rows if not store]
             clears = [(a, core, pe) for a, _, core, pe, store, value in rows if store and not value]
@@ -748,7 +764,7 @@ def output_carry_lifetimes(slots, layers, cores, pes, roles, carry_pes, placemen
                     )
 
 
-def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
+def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest, residual_publishers):
     resident = manifest.get("resident_decoder", False)
     tail = manifest.get("resident_tail", False)
     packed_residual = manifest.get("packed_residual", False)
@@ -758,15 +774,24 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
     placements = output_placements(manifest, pes)
     qkv_cuts = manifest.get("qkv_column_cuts", ())
     shared_rms = manifest.get("shared_hidden_rms", False)
+    last_writer = manifest.get("residual_last_writer", False)
 
     def check(offset, count, consumers, packed=None, extra_readers=(), cuts=()):
         rows = slots.pop(offset, [])
         if packed is not None:
             owner, lane, reader_cores = packed
             rows = packed_archive_rows(
-                rows, count, owner, lane, reader_cores, 1025 if shared_rms else 1029, extra_readers, cuts
+                rows,
+                count,
+                owner,
+                lane,
+                reader_cores,
+                1025 if shared_rms else 1029,
+                extra_readers,
+                cuts,
+                last_writer=last_writer,
             )
-            consumers = 1
+            consumers = int(not last_writer)
         writes = [(a, value) for a, _, _, _, store, value in rows if store and value]
         reads = [(b, value) for _, b, _, _, store, value in rows if not store]
         clears = [a for a, _, _, _, store, value in rows if store and not value]
@@ -775,11 +800,13 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
         last = max(a for a, _ in writes)
         require(all(last <= b <= clears[0] and value == count for b, value in reads), "Cross-layer lifetime")
 
-    for layer in range(1, layers):
+    first_attention_layer = int(not manifest.get("fused_first_attention", False))
+    projections = (0, 2, 3) if manifest.get("attention_query_pair_ready") else range(pes)
+    for layer in range(first_attention_layer, layers):
         previous = layer - 1
         previous_root = (4 * previous + previous % 4) % cores
         root = (4 * layer + layer % 4) % cores
-        for lane in range(pes):
+        for lane in range(pes if layer else 0):
             offset = ((previous * roles + 16) * cores + previous_root) * pes * 4 + lane * 4
             owner = manifest["hidden_archive_cores"][previous][lane] if packed_residual else 0
             readers = {
@@ -798,7 +825,7 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
             leader = (root + head * pes) % cores
             offset = ((layer * roles + 17) * cores + leader) * pes * 4
             if head_owned:
-                for projection in range(pes):
+                for projection in projections:
                     check(offset + projection * 4, 1, pes if projection == 0 else 1)
             else:
                 check(offset, pes * pes, pes)
@@ -821,9 +848,18 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
             tail_carry=manifest.get("output_tail_carry", False),
         )
     if qkv_cuts:
-        qkv_carry_lifetimes(slots, layers, cores, pes, roles)
+        qkv_carry_lifetimes(
+            slots, range(int(not manifest.get("embedding_qkv_columns", False)), layers), cores, pes, roles
+        )
     if shared_rms:
-        residual_rms_lifetimes(slots, manifest["hidden_archive_cores"], cores, pes, roles, 23, qkv_cuts)
+        residual_rms_lifetimes(
+            slots,
+            manifest["hidden_archive_cores"],
+            (cores, pes, roles),
+            23,
+            qkv_cuts,
+            residual_publishers=residual_publishers,
+        )
     if manifest.get("shared_attention_rms"):
         attention_cores = [
             [
@@ -842,13 +878,12 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
         residual_rms_lifetimes(
             slots,
             attention_cores,
-            cores,
-            pes,
-            roles,
+            (cores, pes, roles),
             24,
             gate=manifest.get("gate_columns", ()),
             cut=manifest.get("gate_column_split", 0),
             last_publisher=manifest.get("attention_rms_last_publisher", False),
+            residual_publishers=residual_publishers,
         )
     if tail:
         layer = layers - 1
@@ -863,7 +898,7 @@ def cross_layer_lifetimes(slots, layers, cores, pes, roles, manifest):
 
 
 def qkv_carry_lifetimes(slots, layers, cores, pes, roles):
-    for layer in range(1, layers):
+    for layer in layers:
         root = (4 * layer + layer % 4) % cores
         for rank in range(0, 32, 2):
             target = (root + rank) % cores
@@ -885,8 +920,19 @@ def qkv_carry_lifetimes(slots, layers, cores, pes, roles):
 
 
 def residual_rms_lifetimes(
-    slots, archive_cores, cores, pes, roles, role, qkv_cuts=(), *, gate=(), cut=0, last_publisher=False
+    slots,
+    archive_cores,
+    geometry,
+    role,
+    qkv_cuts=(),
+    *,
+    gate=(),
+    cut=0,
+    last_publisher=False,
+    residual_publishers,
 ):
+    cores, pes, roles = geometry
+
     def address(layer, owner, slot):
         return (((layer * roles + role) * cores + owner) * pes + slot) * 4
 
@@ -911,7 +957,9 @@ def residual_rms_lifetimes(
     for layer, owners in enumerate(archive_cores):
         scale_core = owners[0]
         source = scale_core, 0
-        reducer = source
+        kind = "attention" if role == 24 else "hidden"
+        publishers = [residual_publishers.get((layer, kind, lane), (owner, lane)) for lane, owner in enumerate(owners)]
+        reducer = publishers[0]
         if last_publisher:
             rows = slots.pop(address(layer, scale_core, 2), [])
             increments = [row for row in rows if row[4] and row[5]]
@@ -919,7 +967,7 @@ def residual_rms_lifetimes(
             require(
                 len(rows) == pes + 1
                 and sorted(row[5] for row in increments) == list(range(1, pes + 1))
-                and {row[2:4] for row in increments} == {(owner, pe) for pe, owner in enumerate(owners)}
+                and {row[2:4] for row in increments} == set(publishers)
                 and clear[2:4] == source
                 and max(row[0] for row in increments) <= clear[0],
                 "Attention RMS arrivals",
@@ -927,7 +975,7 @@ def residual_rms_lifetimes(
             [reducer] = [row[2:4] for row in increments if row[5] == pes]
         first_lane = 0 if last_publisher else 1
         partials = [
-            check(layer, owner, max(pe, 1), (owner, pe), {reducer}, (owner, pe))[1]
+            check(layer, owner, max(pe, 1), publishers[pe], {reducer}, (owner, pe))[1]
             for pe, owner in enumerate(owners[first_lane:], first_lane)
         ]
         root = (4 * layer + layer % 4) % cores
@@ -986,16 +1034,26 @@ def collector_signal_scope(word_layer, write, value, pipeline, resident):
     return word_layer + 1, 3 if pipeline else 1
 
 
-def binary_word_lifetimes(slots, width, pe_count, core_count, roles, archive_pull):
+def binary_word_lifetimes(slots, geometry, width, archive_pull, manifest):
+    _, core_count, pe_count, roles = geometry
     for offset, events in slots.items():
         layer_role, owner = divmod(offset // (width * pe_count), core_count)
+        layer, role = divmod(layer_role, roles)
+        require(role != 7 or not manifest.get("attention_query_pair_ready"), "Pair-ready Attention has a query barrier")
         publish = [a for a, _, _, write, val in events if write and val]
         clear = [a for a, _, _, write, val in events if write and not val]
         reads = [(end, pe) for _, end, pe, write, _ in events if not write]
         require(len(publish) == len(clear) == 1, f"Invalid ready/clear lifetime at +{offset:#x}")
-        readers = {(owner + layer_role // roles) % pe_count} if layer_role % roles == 11 else set(range(pe_count))
+        if role == 8 and manifest.get("attention_early_value_prefetch"):
+            root = (4 * layer + layer % 4) % core_count
+            head = (owner - root) % core_count // pe_count
+            readers = {(layer + head + h) % pe_count for h in range(2)}
+        elif role == 11:
+            readers = {(owner + layer) % pe_count}
+        else:
+            readers = set(range(pe_count))
         require(len(reads) == len(readers) and {pe for _, pe in reads} == readers, "Missing or duplicated consumer")
-        if archive_pull and layer_role % roles == 12:
+        if archive_pull and role == 12:
             require(
                 clear[0] <= publish[0] <= min(end for end, _ in reads),
                 "The down-input word must reset before its next publication",
@@ -1067,6 +1125,13 @@ def column_lifetimes(slots, geometry, manifest):
                 ]
             )
             require(collectors[layer] == expected, "FFN collector placement")
+            rotations = manifest.get("ffn_first_shards")
+            if rotations:
+                require(
+                    rotations[layer]
+                    == ffn_first_shards(layer, cuts[layer], manifest["gate_columns"][layer], expected, down_tail),
+                    "FFN collector packing order",
+                )
         gate_widths = [192 if (c - 12 * layer) % cores < 12 else 160 for c in range(cores)]
         for lane in range(pes):
             collector = collectors[layer][lane] if collectors else min(c for c in all_cores if c // width == lane)
@@ -1156,6 +1221,22 @@ def gate_lifetimes(slots, gate, cut, cores, pes, roles, packed):
                 and all(publish[0] <= r[1] <= reset[0] and r[5] == publish[5] for r in loads),
                 "Gate/up cross-core carry lifetime",
             )
+
+
+def residual_slot_publishers(slots, geometry, manifest):
+    publishers = {}
+    if manifest.get("residual_last_writer"):
+        cores, pes, roles = geometry
+        for offset, rows in slots.items():
+            region, lane = divmod(offset // 4, pes)
+            layer, role = divmod(region // cores, roles)
+            if role in (13, 16):
+                [last] = [row for row in rows if row[4] and row[5] == pes]
+                kind = "attention" if role == 13 else "hidden"
+                key = layer, kind, lane
+                require(key not in publishers, "Duplicate last writer for residual lane")
+                publishers[key] = last[2:4]
+    return publishers
 
 
 def kernel_sync(run, capacity, manifest, coalesced):
@@ -1301,9 +1382,12 @@ def kernel_sync(run, capacity, manifest, coalesced):
                 require(author == pe, "Ready word published by wrong PE")
             slots[offset].append((beg, end, pe, write, value))
     require(set(per_layer) == set(range(layer_count)), "Missing kernel sync layer")
-    binary_word_lifetimes(slots, width, pe_count, core_count, roles, archive_pull and not column_groups)
+    binary_word_lifetimes(
+        slots, (layer_count, core_count, pe_count, roles), width, archive_pull and not column_groups, manifest
+    )
     check_attention_softmax_words(slots, (layer_count, core_count, pe_count, roles), width, manifest)
     observed = slots.keys() | lane_slots.keys()
+    residual_publishers = residual_slot_publishers(lane_slots, (core_count, pe_count, roles), manifest)
     output_cuts = manifest.get("output_column_cuts", ())
     if lane_archive:
         attention_owners = [
@@ -1362,7 +1446,7 @@ def kernel_sync(run, capacity, manifest, coalesced):
         column_lifetimes(lane_slots, (layer_count, core_count, pe_count, roles), manifest)
     gate_lifetimes(lane_slots, gate, cut, core_count, pe_count, roles, manifest.get("packed_gate_carry", False))
     if pipeline:
-        cross_layer_lifetimes(lane_slots, layer_count, core_count, pe_count, roles, manifest)
+        cross_layer_lifetimes(lane_slots, layer_count, core_count, pe_count, roles, manifest, residual_publishers)
     require(not lane_slots, "Unexpected archive lane word")
     return {
         "range": [0, capacity],

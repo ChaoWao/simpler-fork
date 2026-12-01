@@ -24,6 +24,7 @@ from .gate_projection import (
     down_collectors,
     down_group_cores,
     down_tail_cores,
+    ffn_first_shards,
     ffn_widths,
     gate_partners,
     prefer_local_gate_publishers,
@@ -77,6 +78,7 @@ class Metadata(ct.Structure):
         ("gate_partners", (ct.c_int8 * CORES) * LAYERS),
         ("ffn_collectors", (ct.c_uint8 * 4) * LAYERS),
         ("down_tail_ranks", (ct.c_uint8 * 4) * LAYERS),
+        ("ffn_first_shards", (ct.c_uint8 * 4) * LAYERS),
     ]
 
 
@@ -151,7 +153,7 @@ def down_column_cuts(layer):
     return [0, *edges, INTERMEDIATE]
 
 
-def put_qkv_weights(put, weights, attention, head, lane, head_owned_qkv, partitioned):
+def put_qkv_weights(put, weights, attention, head, lane, partitioned):
     if partitioned:
         columns = QKV_COLUMN_CUTS[1:] if lane % 2 == 0 else QKV_COLUMN_CUTS[:2]
         pair = lane // 2 * 2
@@ -162,14 +164,6 @@ def put_qkv_weights(put, weights, attention, head, lane, head_owned_qkv, partiti
             put(weights, field, attention + f"{projection}_proj.weight", 0, row, row + HEAD, columns)
         if lane % 2 == 0:
             norm = "q_norm" if pair == 0 else "k_norm"
-            put(weights, norm, attention + norm + ".weight")
-    elif head_owned_qkv:
-        field = ("q0", "q1", "k", "v")[lane]
-        projection = ("q", "q", "k", "v")[lane]
-        row = HEAD * (2 * head + lane if lane < 2 else head)
-        put(weights, field, attention + f"{projection}_proj.weight", 0, row, row + HEAD)
-        if lane < 3:
-            norm = "q_norm" if lane < 2 else "k_norm"
             put(weights, norm, attention + norm + ".weight")
     else:
         for n in range(2):
@@ -224,7 +218,7 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initi
             head, lane = divmod(role, 4)
             attention = prefix + "self_attn."
             partitioned = head_owned_qkv and layer > initial_layer
-            put_qkv_weights(put, weights, attention, head, lane, head_owned_qkv, partitioned)
+            put_qkv_weights(put, weights, attention, head, lane, head_owned_qkv)
             output_ranks = output_compute_ranks(partitioned)
             if role in output_ranks:
                 index = output_ranks.index(role)
@@ -248,7 +242,12 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initi
             partners = gate_partners(layer, down_tail, attention_tail)
             prefer_local_gate_publishers(layer, partners, attention_tail, down_tail)
         meta.gate_partners[layer][:] = partners
-        meta.ffn_collectors[layer][:] = down_collectors(layer, partners, down_tail)
+        collectors = down_collectors(layer, partners, down_tail)
+        meta.ffn_collectors[layer][:] = collectors
+        if head_owned_qkv:
+            meta.ffn_first_shards[layer][:] = ffn_first_shards(
+                layer, meta.down_cuts[layer], partners, collectors, down_tail
+            )
         partner = partners[core]
         stop = start + widths[core]
         columns = None

@@ -226,6 +226,60 @@ def collector_ffn_rows(layer, cuts, partners, logical, count):
     return retained[0][0], retained[-1][1]
 
 
+def local_ffn_rows(layer, partners, band, core, first, stop):
+    partner = partners[core]
+    if partner > 0 or core // (CORES // PES) != band:
+        return None
+    logical = min(core, -partner - 1) if partner else core
+    bounds = ffn_row_bounds(layer)
+    low, high = max(first, bounds[logical]), min(stop, bounds[logical + 1 + bool(partner)])
+    return (low, high) if low < high and (low, high) != (first, stop) else None
+
+
+def local_ffn_edge(layer, partners, band, core, first, stop, split=None):
+    local = local_ffn_rows(layer, partners, band, core, first, stop)
+    if local is None:
+        return None
+    low, high = local
+    if split is not None and split != first:
+        return (low, high, low == split) if split in local else None
+    return (low, high, low == first) if low == first or high == stop else None
+
+
+def ffn_first_shards(layer, cuts, partners, collectors, down_tail):
+    """Choose the first producer slot of a collector's sole packed range."""
+    width = CORES // PES
+    rows = ffn_row_bounds(layer)
+    rotations = [0] * PES
+    for band, collector in enumerate(collectors):
+        start, end = band * width, (band + 1) * width
+        low, high = rows[start], rows[end]
+        groups = [
+            group
+            for group, (first, stop) in enumerate(zip(cuts, cuts[1:]))
+            if max(low, first) < min(high, stop) and direct_ffn_packet(layer, cuts, partners, band, group) is None
+        ]
+        if groups != [band]:
+            continue
+        first = max(low, cuts[band]) // 32 * 32
+        stop = (min(high, cuts[band + 1]) + 31) // 32 * 32
+        locals_ = [
+            local
+            for core in down_group_cores(layer, band, down_tail)
+            if core != collector and (local := local_ffn_rows(layer, partners, band, core, first, stop))
+        ]
+        baseline = sum(b - a for a, b in locals_ if a == first or b == stop)
+        for shard, _ in ffn_packet_spans(partners, start, end):
+            cut = rows[shard]
+            if not first < cut < stop:
+                continue
+            saved = sum(b - a for a, b in locals_ if cut in (a, b))
+            if saved > baseline:
+                rotations[band] = shard - start
+                baseline = saved
+    return rotations
+
+
 def decode_ffn_spill(word):
     if not word & FFN_SPILL_TAG:
         return None

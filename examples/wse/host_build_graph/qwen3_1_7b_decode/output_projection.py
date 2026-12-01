@@ -11,6 +11,7 @@
 
 OUTPUT_COLUMN_CUTS = (0, 592, 1184, 1776, 2048)
 QKV_COLUMN_CUTS = (0, 888, 2048)
+EMBEDDING_RECORD_CUTS = (0, 512, QKV_COLUMN_CUTS[1], 1024, 1536, 2048)
 OUTPUT_TAIL_LANE = 1
 OUTPUT_TAIL_COLUMNS = (QKV_COLUMN_CUTS[1], 2 * (QKV_COLUMN_CUTS[-1] // 4))
 OUTPUT_TAIL_BYTES = 2 * (OUTPUT_TAIL_COLUMNS[1] - OUTPUT_TAIL_COLUMNS[0])
@@ -74,6 +75,14 @@ def output_residual_refetches(root, cores, lane, pes, qkv_cuts, output_cuts, ran
         if begin < end:
             ranges[target, pe] = begin, end
     return ranges
+
+
+def residual_source_row(rows, shards, owner, lane, last_writer):
+    """Return the record that permits the residual publisher to read all rows."""
+    sources = [row for row in rows if row[-1] == shards and bool(row[-2]) == last_writer]
+    if len(sources) != 1 or sources[0][2] != owner or (not last_writer and sources[0][3] != lane):
+        raise ValueError("Residual publisher did not own the completed rows")
+    return sources[0]
 
 
 def output_placements(manifest, pes):

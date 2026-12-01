@@ -48,7 +48,7 @@ from .deployment import (
     upload_weights,
 )
 from .gate_projection import GATE_COLUMN_SPLIT
-from .output_projection import QKV_COLUMN_CUTS, output_compute_ranks
+from .output_projection import EMBEDDING_RECORD_CUTS, QKV_COLUMN_CUTS, output_compute_ranks
 
 SYNC_BYTES = LAYERS * SYNC_ROLES * CORES * 4 * 4
 KERNELS = Path(__file__).resolve().parent / "kernels"
@@ -143,6 +143,7 @@ def plan_calendar(layers, stages=None):
     plan = []
     resident = len(layers) > 1
     layer = layers[0]
+    fused_first_attention = resident and layer == 0
     begin, end = stage_range(layer)
     if stages:
         first, stop = map(int, stages.split(":"))
@@ -151,12 +152,21 @@ def plan_calendar(layers, stages=None):
         begin, end = first, stop
     for stage in range(begin, end):
         name = PHASES[stage]
+        if fused_first_attention and name == "ATTENTION":
+            continue
         task = {"layer": layer, "stage": stage, "name": name}
         if resident and name == "O_FFN_DOWN":
             plan.append({"task_id": len(plan), **task, "name": "DECODE", "end_layer": layers[-1] + 1})
         elif name in ("QKV", "ATTENTION"):
             for head in range(KV_HEADS):
-                plan.append({"task_id": len(plan), **task, "kv_head": head})
+                plan.append(
+                    {
+                        "task_id": len(plan),
+                        **task,
+                        "kv_head": head,
+                        "name": "QKV_ATTENTION" if fused_first_attention else name,
+                    }
+                )
         else:
             plan.append({"task_id": len(plan), **task})
     return plan
@@ -403,9 +413,12 @@ def run(options):
                 "ffn_collectors": [list(meta[0].ffn_collectors[layer]) for layer in layers] if len(layers) > 1 else [],
                 "down_column_cuts": [list(cuts) for cuts in meta[0].down_cuts] if len(layers) > 1 else [],
                 "packed_residual": len(layers) > 1,
+                "residual_last_writer": len(layers) > 1,
                 "shared_hidden_rms": len(layers) > 1,
                 "shared_attention_rms": len(layers) > 1,
                 "cached_attention_exponents": len(layers) > 1,
+                "attention_query_pair_ready": len(layers) > 1,
+                "attention_early_value_prefetch": len(layers) > 1,
                 "kv_page_rows": KV_PAGE_ROWS,
                 "attention_rms_last_publisher": len(layers) > 1,
                 "gate_up_early_compute": len(layers) > 1,
@@ -415,9 +428,16 @@ def run(options):
                 "packed_gate_carry": len(layers) > 1,
                 "ffn_coalesced_upload": len(layers) > 1,
                 "direct_ffn_spill": len(layers) > 1,
+                "ffn_local_edges": len(layers) > 1,
+                "ffn_first_shards": [list(meta[0].ffn_first_shards[layer]) for layer in layers]
+                if len(layers) > 1
+                else [],
                 "ffn_collector_trim": len(layers) > 1,
                 "head_owned_qkv": len(layers) > 1,
                 "packed_embedding": len(layers) > 1,
+                "fused_first_attention": len(layers) > 1 and layers[0] == 0,
+                "embedding_qkv_columns": len(layers) > 1,
+                "embedding_record_cuts": EMBEDDING_RECORD_CUTS if len(layers) > 1 else (),
                 "qkv_chunk_schedule": len(layers) > 1,
                 "qkv_column_cuts": QKV_COLUMN_CUTS if len(layers) > 1 else (),
                 "qkv_rotary_reuse": len(layers) > 1,

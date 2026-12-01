@@ -29,8 +29,8 @@ inline void assign_acc(Acc &acc, unsigned slot) { pto::TASSIGN(acc, slot * ACC_S
 
 template <unsigned Outputs>
 inline void update(
-    Scratch::Panel &panel, const std::array<const BF16 *, Outputs> &weights, const BF16 *x, unsigned column,
-    unsigned leading, unsigned k, unsigned index, bool fresh, std::array<Acc, Outputs> &acc
+    const std::array<const BF16 *, Outputs> &weights, const BF16 *x, unsigned column, unsigned leading, unsigned k,
+    unsigned index, bool fresh, std::array<Acc, Outputs> &acc
 ) {
     using namespace pto;
     using B = bfloat16_t;
@@ -41,14 +41,10 @@ inline void update(
     using Right = TileRight<B, 128, 16, DYNAMIC, 1>;
     using WS = Shape<1, 1, 1, 32, DYNAMIC>;
     using XS = Shape<1, 1, 1, DYNAMIC, 1>;
-    using WSrc = GlobalTensor<B, WS, Stride<32 * 128, 32 * 128, 32 * 128, 128, 1>>;
-    using XSrc = GlobalTensor<B, XS, Stride<128 * 16, 128 * 16, 128 * 16, 16, 1>>;
-    // Each input row is copied only through its live extent. The column vector is
-    // physically aligned to 16 BF16 lanes and has exactly one valid column.
-    for (unsigned j = 0; j < k; ++j)
-        panel.input[j][0] = x[j];
-    WSrc source_w(reinterpret_cast<B *>(panel.weights), WS(k));
-    XSrc source_x(reinterpret_cast<B *>(panel.input), XS(k));
+    using WStride = Stride<1, 1, 1, DYNAMIC, 1>;
+    using WSrc = GlobalTensor<B, WS, WStride>;
+    using XSrc = GlobalTensor<B, XS, Stride<1, 1, 1, 1, 1>>;
+    XSrc source_x(reinterpret_cast<B *>(const_cast<BF16 *>(x)), XS(k));
     W wm(k);
     X xm(k);
     Left left(k);
@@ -62,8 +58,7 @@ inline void update(
     TMOV(right, xm);
     for (unsigned output = 0; output < Outputs; ++output) {
         const auto *w = weights[output] + column;
-        for (unsigned row = 0; row < 32; ++row)
-            std::memcpy(panel.weights[row], w + row * leading, k * sizeof(BF16));
+        WSrc source_w(reinterpret_cast<B *>(const_cast<BF16 *>(w)), WS(k), WStride(leading));
         TLOAD(wm, source_w);
         TMOV(left, wm);
         if (fresh) TMATMUL(acc[output], left, right);
@@ -76,27 +71,22 @@ struct ProjectionGroup {
     std::array<const BF16 *, Outputs> weights;
     const BF16 *input;
     unsigned columns;
-    Scratch::Panel (&stage)[2];
     const unsigned *boundaries;
     std::array<Acc, Outputs> acc;
     unsigned index{};
 
-    ProjectionGroup(
-        const std::array<const BF16 *, Outputs> &w, const BF16 *x, unsigned k, Scratch::Panel (&panels)[2],
-        const unsigned *cuts
-    ) :
+    ProjectionGroup(const std::array<const BF16 *, Outputs> &w, const BF16 *x, unsigned k, const unsigned *cuts) :
         weights(w),
         input(x),
         columns(k),
-        stage(panels),
         boundaries(cuts) {
         static_assert(Outputs <= ACC_BYTES / ACC_SLOT_BYTES);
         for (unsigned slot = 0; slot < Outputs; ++slot)
             assign_acc(acc[slot], slot);
     }
 
-    ProjectionGroup(const BF16 *w, const BF16 *x, unsigned k, Scratch::Panel (&panels)[2], const unsigned *cuts) :
-        ProjectionGroup(std::array<const BF16 *, Outputs>{w}, x, k, panels, cuts) {
+    ProjectionGroup(const BF16 *w, const BF16 *x, unsigned k, const unsigned *cuts) :
+        ProjectionGroup(std::array<const BF16 *, Outputs>{w}, x, k, cuts) {
         static_assert(Outputs == 1);
     }
 
@@ -108,8 +98,8 @@ struct ProjectionGroup {
             const unsigned last_column = boundaries ? std::min(end, boundaries[next_boundary]) : end;
             for (unsigned offset = first_column; offset < last_column; offset += 128, ++index)
                 update<Outputs>(
-                    stage[index % 2], weights, input + offset, offset, columns, std::min(128u, last_column - offset),
-                    index, offset == first_column, acc
+                    weights, input + offset, offset, columns, std::min(128u, last_column - offset), index,
+                    offset == first_column, acc
                 );
             for (unsigned output = 0; output < Outputs; ++output)
                 for (unsigned n = 0; n < 32; ++n)
@@ -147,9 +137,9 @@ using PairedProjection = ProjectionGroup<2>;
 
 template <typename Round>
 inline void project(
-    const BF16 *weights, const BF16 *x, unsigned k, unsigned first, Scratch::Panel (&stage)[2], float *result,
-    unsigned step, Round round, const float *prepared = nullptr, unsigned prepared_col = 0
+    const BF16 *weights, const BF16 *x, unsigned k, unsigned first, float *result, unsigned step, Round round,
+    const float *prepared = nullptr, unsigned prepared_col = 0
 ) {
-    Projection(weights + first * k, x, k, stage, nullptr).finish(step, round, result, prepared, prepared_col);
+    Projection(weights + first * k, x, k, nullptr).finish(step, round, result, prepared, prepared_col);
 }
 }  // namespace qwen::gemv
