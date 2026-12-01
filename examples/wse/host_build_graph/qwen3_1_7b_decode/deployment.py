@@ -17,6 +17,7 @@ import torch
 from safetensors import safe_open
 
 from .gate_projection import (
+    DOWN_ROUND_STEP,
     FFN_SPILL_BYTES,
     GATE_COLUMN_SPLIT,
     PES,
@@ -55,7 +56,6 @@ PHASES = (
 KV_BYTES = LAYERS * KV_HEADS * 2 * CONTEXT * HEAD * 2
 QKV_CORES, OUTPUT_ROWS_PER_CORE = 32, 128
 OUTPUT_RANK_STRIDE = QKV_CORES // (HIDDEN // OUTPUT_ROWS_PER_CORE)
-DOWN_ROUND_STEP = 324
 DOWN_ROWS = HIDDEN // 4
 
 
@@ -281,6 +281,7 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initi
                     collectors[band],
                     meta.ffn_first_shards[layer][band],
                     include_singletons=True,
+                    include_segments=True,
                 )
                 if down_prefix is not None:
                     meta.down_prefixes[layer][:] = down_prefix

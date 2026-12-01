@@ -52,6 +52,17 @@ from .output_projection import EMBEDDING_RECORD_CUTS, QKV_COLUMN_CUTS, output_co
 
 SYNC_BYTES = LAYERS * SYNC_ROLES * CORES * 4 * 4
 KERNELS = Path(__file__).resolve().parent / "kernels"
+SWIMLANE_TASK_NAMES = {
+    "EMBED": "Embedding",
+    "QKV": "QKV",
+    "QKV_ATTENTION": "QKV + Attention",
+    "ATTENTION": "Attention",
+    "O_FFN_DOWN": "Output + FFN + Down",
+    "DECODE": "Decode",
+    "VOCAB": "Vocabulary",
+    "LOCAL_BEST": "Local Best",
+    "GREEDY": "Greedy",
+}
 
 
 def write_json(path, value):
@@ -208,6 +219,14 @@ def launch_calendar(worker, handle, windows, global_mem, plan, token_at_position
     ]:
         args.add_scalar(scalar)
     write_json(target / "phase_names.json", plan)
+    if level:
+        task_names = {}
+        for task in plan:
+            name = SWIMLANE_TASK_NAMES[task["name"]]
+            if "kv_head" in task:
+                name = f"{name} · KV head {task['kv_head']}"
+            task_names[str(task["task_id"])] = name
+        write_json(target / "name_map_qwen.json", {"level": 2, "task_id_to_name": task_names})
     config = CallConfig()
     config.output_prefix = str(target)
     config.enable_chip_swimlane = level
@@ -431,6 +450,7 @@ def run(options):
                 "ffn_local_edges": len(layers) > 1,
                 "down_local_prefix": len(layers) > 1,
                 "down_singleton_prefix": len(layers) > 1,
+                "down_local_segments": len(layers) > 1,
                 "ffn_first_shards": [list(meta[0].ffn_first_shards[layer]) for layer in layers]
                 if len(layers) > 1
                 else [],

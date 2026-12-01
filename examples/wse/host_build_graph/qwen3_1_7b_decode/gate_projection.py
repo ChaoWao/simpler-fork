@@ -22,6 +22,7 @@ HIDDEN = 2048
 LANE_ROWS = HIDDEN // PES
 FFN_SPILL_BYTES = 12 * 65
 FFN_SPILL_TAG = 1 << 31
+DOWN_ROUND_STEP = 324
 
 
 def ffn_widths(layer):
@@ -248,7 +249,9 @@ def local_ffn_edge(layer, partners, band, core, first, stop, split=None):
     return (low, high, low == first) if low == first or high == stop else None
 
 
-def retained_down_prefix(layer, group, core, cuts, partners, collector, first_shard, *, include_singletons=False):
+def retained_down_prefix(
+    layer, group, core, cuts, partners, collector, first_shard, *, include_singletons=False, include_segments=False
+):
     band = core // (CORES // PES)
     partner = partners[core]
     if (
@@ -268,12 +271,22 @@ def retained_down_prefix(layer, group, core, cuts, partners, collector, first_sh
     split = rows[band_start + first_shard] if band == group and first_shard else first
     local = local_ffn_edge(layer, partners, band, core, first, stop, split)
     if local:
-        for begin in range(cuts[group], cuts[group + 1], 324):
+        for begin in range(cuts[group], cuts[group + 1], DOWN_ROUND_STEP):
             if local[0] <= begin < local[1]:
-                limit = min(local[1], begin + 324, cuts[group + 1])
+                limit = min(local[1], begin + DOWN_ROUND_STEP, cuts[group + 1])
                 end = max(row for row in rows if row <= limit)
                 if end >= begin + 64:
                     return begin, end
+        if include_segments:
+            best = None
+            for chunk in range(cuts[group], cuts[group + 1], DOWN_ROUND_STEP):
+                end = min(chunk + DOWN_ROUND_STEP, cuts[group + 1])
+                bounds = [chunk, *(row for row in rows if chunk < row < end), end]
+                for start, stop in zip(bounds, bounds[1:]):
+                    if chunk < start and local[0] <= start < stop <= local[1] and stop - start >= 64:
+                        if best is None or stop - start > best[1] - best[0]:
+                            best = start, stop
+            return best
     return None
 
 
@@ -290,6 +303,7 @@ def down_local_prefix(manifest, layer, group, core):
         manifest["ffn_collectors"][layer][band],
         manifest["ffn_first_shards"][layer][band],
         include_singletons=manifest.get("down_singleton_prefix", False),
+        include_segments=manifest.get("down_local_segments", False),
     )
 
 

@@ -328,3 +328,18 @@ last required FFN range was 0.89× and 0.91×. The median run started 16
 and 15 of the 16 prefix computations before that range was ready. The
 combined placement kept the cuts-only counts and payload totals on both
 inputs.
+
+Thirteen more layer/Core placements can precompute one complete local
+producer segment inside a K block. Each Down PE holds that segment's
+FP32 sum in its vocabulary scratch and merges it at its original
+position. The paired comparison included six measured rounds per input
+on the same Worker. The affected PEs' median time from their last
+required FFN publication to local GEMV completion was 0.87× on Primary
+and 0.90× on Alternate. In a median run 51 and 51.5 of the 52 PE intervals
+began before that publication.
+
+Two further probes stay experimental. Prefetching and decoding the
+incoming Down carry reduced the median post-compute tail after an
+already-published carry by at most 4% across the two inputs. Searching
+the exact residual packets for a better 3-bit or 4-bit exponent base
+found at most 20 additional bytes on Primary and none on Alternate.

@@ -497,10 +497,14 @@ def calendars(run, cores, layout, hw, reserve, resident=False, tail=False):
     cal = read(run / "calendar.json")
     sync = sram["sync_memory"]
     start = hw["kernel_sync_sram_bytes"]
-    end = start + hw["calendar_sync_sram_bytes"]
+    capacity = start + hw["calendar_sync_sram_bytes"]
+    end = start + sync["calendar_bytes"]
+    dma_offset = sync.get("dma_offset", capacity)
+    dma_bytes = sync.get("dma_bytes_per_core", 0) * hw["core_count"]
     require(
-        (sync["kernel_bytes"], sync["calendar_offset"], sync["bytes"], sync["calendar_bytes"])
-        == (start, start, end, end - start),
+        (sync["kernel_bytes"], sync["calendar_offset"], sync["bytes"]) == (start, start, capacity)
+        and start < end == dma_offset <= capacity
+        and dma_offset + dma_bytes == capacity,
         "Decode sync SRAM boundary",
     )
     gw = layout["global_kv"]
@@ -560,6 +564,8 @@ def calendars(run, cores, layout, hw, reserve, resident=False, tail=False):
         "submissions": 1,
         "calendar_word_count": len(words),
         "calendar_end_offset": high,
+        "calendar_limit_offset": end,
+        "dma_completion_bytes": dma_bytes,
         "pe_calendar_rows": pe_rows,
         "reserve_section_count": len(sram["sections"]),
         "reserve_sections_by_kind": dict(counts),

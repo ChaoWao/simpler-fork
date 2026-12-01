@@ -2289,6 +2289,7 @@ class Communication:
         acquired, last_input = self.down_input_sync(words, layer, core)
         prefix = down_local_prefix(self.manifest, layer, group, core)
         first_column, end_column = self.manifest["down_column_cuts"][layer][group : group + 2]
+        stage = "segment" if prefix and (prefix[0] - first_column) % DOWN_ROUND_STEP else "prefix"
         carry_published = None
         carry_waits = {}
         if group:
@@ -2336,14 +2337,14 @@ class Communication:
                     start <= acquired_at <= begin <= end <= carry_waits.get(pe, stop),
                     "Early Down input outside its lifetime",
                 )
-                self.sync["down_prefix_intervals"] += 1
-                self.sync["down_prefix_intervals_before_remote"] += begin < ready
-                self.sync["down_prefix_intervals_completed_before_remote"] += end <= ready
+                self.sync[f"down_{stage}_intervals"] += 1
+                self.sync[f"down_{stage}_intervals_before_remote"] += begin < ready
+                self.sync[f"down_{stage}_intervals_completed_before_remote"] += end <= ready
                 self.add(
                     begin,
                     core,
                     pe,
-                    "Down local prefix GEMV",
+                    f"Down local {stage} GEMV",
                     "qwen.stage",
                     {
                         "layer": layer,
@@ -2371,8 +2372,12 @@ class Communication:
                     for chunk in chunks
                 ] or [(first_column, end_column)]
                 if prefix:
-                    columns = [(prefix[1] if lo == prefix[0] else lo, hi) for lo, hi in columns]
-                    columns = [(lo, hi) for lo, hi in columns if lo < hi]
+                    columns = [
+                        (begin_column, end_column)
+                        for lo, hi in columns
+                        for begin_column, end_column in ((lo, min(hi, prefix[0])), (max(lo, prefix[1]), hi))
+                        if begin_column < end_column
+                    ]
                     if not columns:
                         start = end
                         continue

@@ -6,15 +6,14 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-"""Render Host deployment and measured Qwen memory copies as an offline animation."""
+"""Render Host deployment, measured Qwen memory copies and synchronization as an offline animation."""
 
 import argparse
 import json
-import re
 from html import escape
 from pathlib import Path
 
-from .communication_report import Communication, read_json
+from .communication_report import Communication, events, read_json
 from .output_projection import output_carry_pes
 
 GLOBAL, HOST, SYNC = -1, -2, -3
@@ -61,9 +60,11 @@ def transfer_semantic(args):
     return semantic
 
 
-def replay_data(run, trace, core_count):
+def replay_data(run, trace, communication):
     layout = read_json(run / "layout.json")
     plan = read_json(run / "phase_names.json")
+    name_map = run / "name_map_qwen.json"
+    task_names = read_json(name_map).get("task_id_to_name", {}) if name_map.is_file() else {}
     origin = trace["metadata"]["timeline_origin_ns"]
     categories = []
     records = []
@@ -72,6 +73,13 @@ def replay_data(run, trace, core_count):
         if category not in categories:
             categories.append(category)
         records.append([end, begin, task, categories.index(category), *path, *issuer, *offsets, size, op, semantic])
+
+    def sync_access(stamp, task, role, core, pe, offset, size, operation, semantic):
+        if operation == "read":
+            path, offsets = (SYNC, core), (offset, None)
+        else:
+            path, offsets = (core, SYNC), (None, offset)
+        append(stamp, stamp, task, role, path, (core, pe), offsets, size, "sync " + operation, semantic)
 
     windows = [(item["core_id"], item) for item in layout["cores"]]
     windows.append((GLOBAL, layout["global_kv"]))
@@ -103,23 +111,18 @@ def replay_data(run, trace, core_count):
             [copy["token_begin"], copy["token_end"]],
         )
 
-    lanes = {}
     starts = {}
-    inline_starts = {}
+    kernel_end = None
     for event in trace["traceEvents"]:
         args = event.get("args", {})
         category = event.get("cat")
         start = round(event.get("ts", 0) * 1000)
-        if event["name"] == "thread_name":
-            lanes[event["tid"]] = tuple(map(int, re.findall(r"\d+", args["name"])))
         if category == "wse.kernel":
             task = args["task_id"]
             first = (start, args["core_id"], args["pe_id"])
             starts[task] = min(first, starts.get(task, first))
-        elif category == "qwen.stage" and event["name"].endswith(" · QKV"):
-            layer = args["layer"]
-            first = (start, args["task_id"], args["core_id"], args["pe_id"])
-            inline_starts[layer] = min(first, inline_starts.get(layer, first))
+            end = start + round(event["dur"] * 1000)
+            kernel_end = end if kernel_end is None else max(kernel_end, end)
         elif category == "qwen.transfer":
             semantic = transfer_semantic(args)
             append(
@@ -134,37 +137,77 @@ def replay_data(run, trace, core_count):
                 args["operation"],
                 semantic,
             )
-        elif category == "wse.calendar.sync":
-            core, pe = lanes[event["tid"]]
-            publish = args["role"] == "completion"
-            source, destination = (core, SYNC) if publish else (SYNC, core)
-            offset = args["sync_offset"]
-            append(
-                start,
-                start,
-                args["task_id"],
-                args["role"],
-                (source, destination),
-                (core, pe),
-                (None, offset) if publish else (offset, None),
-                4,
-                "sync",
-            )
+    capture = read_json(run / "chip_swimlane_records.json")
+    calendar_roles = {
+        "completion": "Calendar completion",
+        "predecessor": "Calendar predecessor",
+        "block_join": "Calendar Group join",
+    }
+    for row in capture.get("calendar_sync", ()):
+        sync_access(
+            row["monotonic_ns"] - origin,
+            row["task_id"],
+            calendar_roles.get(row["role"], row["role"]),
+            row["core_id"],
+            row["pe_id"],
+            row["offset"],
+            row.get("bytes", 4),
+            "read" if row["operation"] == "load" else row["operation"],
+            [row["value"], row.get("target"), row.get("previous")],
+        )
+    roles = communication.kernel_sync_roles()
+    for begin, end, layer, stage, core, pe, offset, store, value in events(run, "sync"):
+        task, _ = communication.window(begin, end, layer, stage, core, pe)
+        role = offset // (4 * communication.pes * communication.deployed_cores) % len(roles)
+        sync_access(
+            end - origin,
+            task,
+            roles[role],
+            core,
+            pe,
+            offset,
+            4,
+            "read" if not store else "write" if value else "clear",
+            [value, None, None, begin - origin],
+        )
     if set(starts) != {row["task_id"] for row in plan}:
         raise ValueError("The run calendar and trace must contain the same tasks")
     for task, (start, core, pe) in starts.items():
         append(start, start, task, "Kernel begin", (core, core), (core, pe), (None, None), 0, "kernel")
-    for layer, (start, task, core, pe) in inline_starts.items():
-        append(start, start, task, "QKV begins", (core, core), (core, pe), (None, None), 0, "kernel", [layer, "QKV"])
 
-    cores = [None] * core_count
+    cores = [None] * communication.cores
     for core in layout["cores"]:
-        cores[core["core_id"]] = {name: core[name] for name in ("capacity", "weight_bytes")}
+        window = {
+            name: core[name]
+            for name in (
+                "capacity",
+                "weight_bytes",
+                "weight_end",
+                "scratch_offset",
+                "scratch_bytes",
+                "application_bytes",
+            )
+        }
+        window["metadata_bytes"] = core.get("metadata_bytes", 0)
+        window["first_weight"] = min((shard["offset"] for shard in core.get("weights", ())), default=core["weight_end"])
+        cores[core["core_id"]] = window
+    sram_path = run / "wse_sram.json"
+    sram = read_json(sram_path) if sram_path.is_file() else {}
+    sync = sram.get("sync_memory", {})
     return {
-        "rows": sorted(records, key=lambda row: (row[0], row[1])),
+        "rows": sorted(records, key=lambda row: (row[1], row[0])),
         "categories": categories,
-        "plan": plan,
+        "task_names": task_names,
+        "execution": [min(stamp for stamp, _, _ in starts.values()), kernel_end],
         "cores": cores,
+        "physical_cores": [[core["capacity"], core["reserve"]] for core in sram.get("cores", ())],
+        "global_kv": {name: layout["global_kv"][name] for name in ("offset", "bytes", "window_bytes")},
+        "sync": {
+            "capacity": sync.get("bytes"),
+            "calendar_offset": sync.get("calendar_offset"),
+            "dma_offset": sync.get("dma_offset"),
+        },
+        "scratch": layout["scratch"],
     }
 
 
@@ -175,8 +218,9 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     swimlane = args.output / f"{args.run.name}-communication.json"
-    report = Communication(args.run).result(swimlane)
-    data = replay_data(args.run, read_json(swimlane), report["timing"]["cores"])
+    communication = Communication(args.run)
+    report = communication.result(swimlane)
+    data = replay_data(args.run, read_json(swimlane), communication)
     data["head_owned_qkv"] = report["manifest"].get("head_owned_qkv", False)
     data["qkv_column_cuts"] = report["manifest"].get("qkv_column_cuts", ())
     data["paired_context"] = report["manifest"].get("paired_context", False)

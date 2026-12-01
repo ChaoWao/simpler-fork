@@ -21,14 +21,18 @@ python -m "$module.memory_replay" --run "$run" --output "$view" &&
   realpath -e "$view/memory-replay.html" "$view/$(basename "$run")-communication.json"
 ```
 
-- Open `memory-replay.html` locally. Start at **Host initial state** and press **Play**. Weights move to Core SRAM and the KV prefix moves to Global. The legend distinguishes weights, KV cache, activations and temporaries, and control and synchronization. Use **Jump to** for a layer, a copy category, or **Logits readback**. Select **Every record** to step through transfers and see the issuing Core / PE, endpoints, offsets and payload bytes. A dashed border marks the source and a solid border marks the destination. **Deployment and tasks** plays milestones.
-- Open `*-communication.json` in Perfetto. Find the issuing PE and the copy category to inspect overlap with computation and synchronization from the same run. Replay steps are ordered by completion. Use the recorded start and end timestamps to resolve overlaps.
+- Open `memory-replay.html` locally. Start at **Host initial state** and press **Play** to visit task starts and the first access of each kind per task. **Previous** and **Next** step through every recorded change. **Access path** filters the displayed accesses and **Speed** sets playback speed. **Jump to** lists task starts and access shortcuts in recorded time order. **Most simultaneous copies** opens the time with the most recorded copies in flight for the selected path. Scrub the timeline or enter a time in milliseconds to see all accesses in flight. Each Core shows its full window and scratch allocation. Click an access in the table to zoom to its exact source and destination ranges. The Remote + Local option is available when the capture contains Local records.
+- Open `*-communication.json` in Perfetto. Find the issuing PE and the copy category to inspect overlap with computation and synchronization from the same run. Replay steps are ordered by start time. Use both recorded timestamps to resolve overlaps.
+
+The timeline gives kernel execution most of the slider width. Use **Setup**, **Execution** and **Readback** to jump to each phase. **Time (ms)** remains on the recorded clock.
+
+Select **Sync SRAM** and jump to **First Calendar sync** or **First Kernel sync**. The replay shows accesses from the same capture at their recorded observation times. The address map distinguishes the calendar and application regions. Select an access to inspect the issuing PE, word offset and value. The kernel records capture synchronization operations and successful observations, with polling summarized in the observation interval.
 
 Return both absolute paths and keep the files together. Link the HTML first when the user asks for the animation. Its replay data is embedded, and its trace link opens the adjacent JSON file. Position ranges are half-open and relative to the named memory window. The Host upload and logits readback records mark `worker.copy_to()` and `worker.copy_from()`. PE-private buffers can lack a window offset.
 
-For example, jump to **FFN input gather** and check the issuer, operation and both ranges. The receiving PE issues the read. If both endpoints are Local SRAM and their Core IDs differ, count the recorded length once as cross-Core payload. Use the packed length shown in the record. Global KV traffic, Host copies and synchronization have separate categories. **Local FFN rows reused**, when present, shows which rows were already available on the receiving Core and the packed bytes that read skipped.
+For an FFN input gather in the access table, check the issuer, operation and both ranges. The receiving PE issues the read. Global KV traffic, Host copies and synchronization have separate categories. **Local FFN rows reused**, when present, shows which rows were already available on the receiving Core and the packed bytes that read skipped.
 
-The replay combines Host deployment from the layout records, completed application copies and calendar synchronization. **K prefetch while waiting for RMS** appears when a measured KV read started before the previous layer published its RMS scale. Find **Down local prefix GEMV** in Perfetto to inspect computation on activation rows already in Local SRAM. The simulated timestamps include CPU scheduling and capture overhead.
+The replay combines Host deployment, application copies and recorded synchronization. A KV read's details show RMS overlap when the read started before the previous layer published its RMS scale. Find **Down local prefix GEMV** or **Down local segment GEMV** in the Qwen analysis trace to inspect computation on activation rows already in Local SRAM. **Down column GEMV** shows the remaining columns. The simulated timestamps include CPU scheduling and capture overhead.
 
 ## Capture Qwen decode
 
@@ -70,7 +74,7 @@ view="$run-view"
   realpath -e "$view/memory-replay.html" "$view/$(basename "$run")-communication.json" "$run/accuracy.json"
 ```
 
-Omit `--layer` to record the full 28-layer submission. Level 2 includes calendar synchronization in the PE swimlane captured alongside the copies. Check that `accuracy.json` reports `passed: true`. Open the HTML and verify that **Host initial state**, **Layer 0**, **Layer 27** and **Logits readback** are available. Try a measured copy such as **FFN activation shard**. One record can carry multiple logical shards. The detail panel shows the activation rows and shard count. Set `case_name=alternate` to use the second token input.
+Omit `--layer` to record the full 28-layer submission. Level 2 includes calendar synchronization in the PE swimlane captured alongside the copies. Check that `accuracy.json` reports `passed: true`. Open the HTML and verify that **Host initial state**, the Embedding and Decode task starts, and **First Host readback** are available. Set `case_name=alternate` to use the second token input.
 
 To compare traffic across captures of the same input, run `python -m "$module.communication_report" --before "$baseline" --after "$run" --output "$view"` with `baseline` set to the older capture directory.
 
@@ -88,4 +92,4 @@ Use the audit to inspect the deployed ranges and per-Core space remaining. Keep 
 
 For a supported workload on Linux AArch64, follow the [DynamoRIO build, capture and report commands](../../../src/wse/docs/sram.md#trace-application-memory-in-wsesim). Launch the workload through `memory_capture --mode all` and build its kernels with the WSE Tile probes as documented. This records Host, local, remote and Global accesses on the same clock as the swimlane. The documented SS and Group example has a 36-byte remote read and a 36-byte remote write for checking the capture.
 
-Run `memory_report` on that capture. Open `wse_memory_report.html` for the animation and `merged_swimlane.json` in Perfetto. The decoded records are in `memory_accesses.json`.
+Run `memory_report` on that capture. In `wse_memory_report.html` select **Remote** or **Remote + Local** to control playback and the operations table. The address map retains writes that occurred before the current step, including writes hidden by the filter. Open `merged_swimlane.json` in Perfetto. The decoded records are in `memory_accesses.json`.

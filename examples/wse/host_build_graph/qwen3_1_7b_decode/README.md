@@ -135,8 +135,13 @@ continues from the same FP32 partial sum at a producer-shard boundary.
 This also applies to a Down Core whose Gate/up shard has no partner. Its
 export PE publishes readiness after acquiring the four activation shards.
 Down consumes the prefix directly from the raw Gate/up output buffer.
-**Down local prefix GEMV** in Perfetto shows the columns and how much of
-the interval ran before the remote range was published.
+If the local rows lie inside a K block, the PE can precompute one complete
+producer segment. It keeps that FP32 partial in the same vocabulary
+scratch and adds it at the segment's original position in the K block.
+**Down local prefix GEMV** and **Down local segment GEMV** in Perfetto
+show the precomputed column range and how much of the interval ran before
+the remote range was published. **Down column GEMV** shows the remaining
+columns.
 The partial sums occupy disjoint spans of the vocabulary scratch. Each group's
 four PEs apply the original rounding sequence and pack their own carry fragments.
 The last PE sends the 512 BF16 rows to the next group in one copy. Receivers
@@ -242,6 +247,7 @@ python -m "$module.capacity_audit" --model "$model" --reference "$reference" \
 ```
 
 - `phase_names.json` maps calendar task IDs to layer, stage and KV head. `calendar.json` records the assigned PEs and bound predecessor offsets.
+- `name_map_qwen.json` supplies task labels to the standard swimlane converter when swimlane capture is enabled.
 - `layout.json` describes deployed weights, activation and scratch intervals. `wse_sram.json` records the physical SRAM windows and runtime reserve usage.
 - `actual.safetensors` holds model outputs. `accuracy.json` compares them with the independent reference.
 - `transfers/` and `chip_swimlane_records.json` carry same-run timestamps for copies, synchronization and PE execution. The logical layer stages are recorded within the decoder task on each PE. The timing comparison shows whole kernel intervals and intervals with recorded application synchronization waits subtracted. Both still include Host scheduling.

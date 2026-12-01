@@ -1496,10 +1496,21 @@ struct Run {
             for (unsigned remaining = batch; remaining; remaining &= remaining - 1) {
                 const unsigned chunk = __builtin_ctz(remaining), col = chunk * DOWN_ROUND_STEP;
                 auto *sum = partials + chunk * rows + row;
-                const bool started = prefix.second > prefix.first && col + col0 == prefix.first;
-                if (!started) std::fill_n(sum, OUTPUT_ROWS_PER_PE, 0.f);
-                const unsigned begin_column = started ? prefix.second - col0 : col;
                 const unsigned end_column = std::min(width, col + DOWN_ROUND_STEP);
+                if (prefix.second <= prefix.first || prefix.first < col0 + col || prefix.first >= col0 + end_column) {
+                    std::fill_n(sum, OUTPUT_ROWS_PER_PE, 0.f);
+                    down.accumulate(col, end_column, next_boundary, sum);
+                    continue;
+                }
+                if (prefix.first != col0 + col) {
+                    // Fold the cached producer's sum at its original position in the FP32 accumulation.
+                    std::fill_n(sum, OUTPUT_ROWS_PER_PE, 0.f);
+                    down.accumulate(col, prefix.first - col0, next_boundary, sum);
+                    const auto *local = partials + MAX_DOWN_CHUNKS * rows + row;
+                    for (unsigned n = 0; n < OUTPUT_ROWS_PER_PE; ++n)
+                        sum[n] += local[n];
+                }
+                const unsigned begin_column = prefix.second - col0;
                 if (begin_column < end_column) down.accumulate(begin_column, end_column, next_boundary, sum);
             }
         }
@@ -1566,7 +1577,7 @@ struct Run {
         constexpr unsigned rows = RESIDUAL_LANE_ROWS / PES;
         constexpr unsigned max_chunks = MAX_DOWN_CHUNKS;
         static_assert(rows % OUTPUT_ROWS_PER_PE == 0);
-        static_assert(PES * rows * max_chunks <= MAX_VOCAB);
+        static_assert(PES * rows * (max_chunks + 1) <= MAX_VOCAB);
         const unsigned first = pe * rows;
         const auto *cuts = meta.down_cuts[layer];
         const unsigned col0 = cuts[column_group], col1 = cuts[column_group + 1];
@@ -1585,7 +1596,7 @@ struct Run {
             wait_shards(ready_slot(GATE_PART_DONE) + DOWN_LOCAL_READY_SLOT, 1);
             const auto begin = qwen_trace::begin();
             const unsigned local_begin = prefix.first - col0, local_end = prefix.second - col0;
-            const unsigned chunk = local_begin / DOWN_ROUND_STEP;
+            const unsigned chunk = local_begin % DOWN_ROUND_STEP ? max_chunks : local_begin / DOWN_ROUND_STEP;
             const bool pair_output = gate_partner() != 0;
             const unsigned weight_first = pair_output ? 0 : local_begin;
             const auto *input = pair_output ? s.ffn_input + col0 : s.ffn + (prefix.first - ffn_begin(core));
