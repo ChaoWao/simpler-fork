@@ -12,6 +12,7 @@ from .output_projection import QKV_COLUMN_CUTS, output_compute_ranks, qkv_input_
 
 GATE_COLUMN_SPLIT = 888
 GATE_PART_DONE = 27
+DOWN_LOCAL_READY_SLOT = 1
 GATE_CARRY_READY = 28
 FFN_NORM_READY = 4
 CORES = 36
@@ -244,6 +245,44 @@ def local_ffn_edge(layer, partners, band, core, first, stop, split=None):
     if split is not None and split != first:
         return (low, high, low == split) if split in local else None
     return (low, high, low == first) if low == first or high == stop else None
+
+
+def retained_down_prefix(layer, group, core, cuts, partners, collector, first_shard):
+    band = core // (CORES // PES)
+    if partners[core] >= 0 or core == collector or direct_ffn_packet(layer, cuts, partners, band, group) is not None:
+        return None
+    rows = ffn_row_bounds(layer)
+    band_start = band * (CORES // PES)
+    low = max(cuts[group], rows[band_start])
+    high = min(cuts[group + 1], rows[band_start + CORES // PES])
+    if low >= high:
+        return None
+    first, stop = low // 32 * 32, (high + 31) // 32 * 32
+    split = rows[band_start + first_shard] if band == group and first_shard else first
+    local = local_ffn_edge(layer, partners, band, core, first, stop, split)
+    if local:
+        for begin in range(cuts[group], cuts[group + 1], 324):
+            if local[0] <= begin < local[1]:
+                limit = min(local[1], begin + 324, cuts[group + 1])
+                end = max(row for row in rows if row <= limit)
+                if end >= begin + 64:
+                    return begin, end
+    return None
+
+
+def down_local_prefix(manifest, layer, group, core):
+    if not manifest.get("down_local_prefix"):
+        return None
+    band = core // (CORES // PES)
+    return retained_down_prefix(
+        layer,
+        group,
+        core,
+        manifest["down_column_cuts"][layer],
+        manifest["gate_columns"][layer],
+        manifest["ffn_collectors"][layer][band],
+        manifest["ffn_first_shards"][layer][band],
+    )
 
 
 def ffn_first_shards(layer, cuts, partners, collectors, down_tail):

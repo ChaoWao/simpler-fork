@@ -127,6 +127,13 @@ a boundary can serve both neighboring groups. Each core fetches only the packed
 blocks it needs. Each PE computes ready K blocks while other inputs arrive.
 The swimlane shows which K blocks each PE computed and which work overlapped the
 remaining input traffic. The FP32 sums are ready before the PE acquires its BF16 carry.
+When a Down K block starts with rows that Gate/up already retained on the
+same Core, the Host records the leading column range in the deployment
+metadata. The last Gate/up writer publishes readiness on that Core. Each
+Down PE accumulates the local rows before fetching its FFN range and
+continues from the same FP32 partial sum at a producer-shard boundary.
+**Down local prefix GEMV** in Perfetto shows the columns and how much of
+the interval ran before the remote range was published.
 The partial sums occupy disjoint spans of the vocabulary scratch. Each group's
 four PEs apply the original rounding sequence and pack their own carry fragments.
 The last PE sends the 512 BF16 rows to the next group in one copy. Receivers
@@ -229,3 +236,4 @@ python -m "$module.capacity_audit" --model "$model" --reference "$reference" \
 - `layout.json` describes deployed weights, activation and scratch intervals. `wse_sram.json` records the physical SRAM windows and runtime reserve usage.
 - `actual.safetensors` holds model outputs. `accuracy.json` compares them with the independent reference.
 - `transfers/` and `chip_swimlane_records.json` carry same-run timestamps for copies, synchronization and PE execution. The logical layer stages are recorded within the decoder task on each PE. The timing comparison shows whole kernel intervals and intervals with recorded application synchronization waits subtracted. Both still include Host scheduling.
+  Application synchronization records retain their operation timestamps and are written by each PE at thread exit, before the Host reads the capture.

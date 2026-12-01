@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <time.h>
+#include <vector>
 
 // Optional, case-local capture of completed SRAM transfers. One PE writes
 // its own file; the worker joins all PE threads before a launch completes.
@@ -66,17 +67,45 @@ inline void transfer(
         throw std::runtime_error("Cannot write Qwen transfer record");
     }
 }
+struct SyncRecord {
+    uint64_t begin_ns, end_ns, offset;
+    int layer, stage;
+    bool publish;
+    uint32_t value;
+};
+
+struct BufferedSyncFile {
+    LaneFile file;
+    std::vector<SyncRecord> records;
+    int core{}, pe{};
+
+    void append(int core_id, int pe_id, const SyncRecord &record) {
+        if (!file.file) {
+            file.open(core_id, pe_id, "sync");
+            core = core_id;
+            pe = pe_id;
+        }
+        records.push_back(record);
+    }
+
+    ~BufferedSyncFile() {
+        // A simulator launch joins these PE threads before the Host reads their traces.
+        for (const auto &r : records) {
+            if (std::fprintf(
+                    file.file, "%" PRIu64 "\t%" PRIu64 "\t%d\t%d\t%d\t%d\t%" PRIu64 "\t%d\t%" PRIu32 "\n", r.begin_ns,
+                    r.end_ns, r.layer, r.stage, core, pe, r.offset, static_cast<int>(r.publish), r.value
+                ) < 0)
+                std::abort();
+        }
+    }
+};
+
 inline void
 sync(uint64_t begin_ns, int layer, int stage, int core, int pe, uint64_t offset, bool publish, uint32_t value) {
     if (!begin_ns) return;
     const uint64_t end_ns = now_ns();
-    thread_local LaneFile lane;
-    if (std::fprintf(
-            lane.open(core, pe, "sync"), "%" PRIu64 "\t%" PRIu64 "\t%d\t%d\t%d\t%d\t%" PRIu64 "\t%d\t%" PRIu32 "\n",
-            begin_ns, end_ns, layer, stage, core, pe, offset, static_cast<int>(publish), value
-        ) < 0) {
-        throw std::runtime_error("Cannot write Qwen synchronization record");
-    }
+    thread_local BufferedSyncFile lane;
+    lane.append(core, pe, {begin_ns, end_ns, offset, layer, stage, publish, value});
 }
 
 inline void stage(uint64_t begin_ns, int layer, int phase, int core, int pe) {

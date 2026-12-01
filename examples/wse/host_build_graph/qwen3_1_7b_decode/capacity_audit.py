@@ -22,6 +22,7 @@ from pathlib import Path
 from simpler_setup.kernel_compiler import KernelCompiler
 
 from .gate_projection import (
+    DOWN_LOCAL_READY_SLOT,
     FFN_NORM_READY,
     FFN_SPILL_BYTES,
     GATE_CARRY_READY,
@@ -31,6 +32,7 @@ from .gate_projection import (
     direct_ffn_packet,
     down_collectors,
     down_group_cores,
+    down_local_prefix,
     down_residual_refetches,
     ffn_first_shards,
     ffn_packet_spans,
@@ -344,7 +346,7 @@ def checkpoint(root, reference, layout, manifest):
     }
 
 
-def kernel_layout(layout):
+def kernel_layout(layout, manifest):
     kernels = Path(__file__).parent / "kernels"
     fields = [f["name"] for f in layout["scratch"] if not f["name"].endswith("_alignment")]
     require(all(re.fullmatch(r"[a-z_][a-z_0-9]*", f) for f in fields), "Unexpected scratch field")
@@ -354,7 +356,9 @@ def kernel_layout(layout):
         else "(offsetof(Scratch, ffn_spill) + 63) / 64 * 64"
         if "output_column_input" in fields
         else "(offsetof(Scratch, output_column_input) + 63) / 64 * 64",
-        "metadata_bytes": "sizeof(Metadata)",
+        "metadata_bytes": "sizeof(Metadata)"
+        if manifest.get("down_local_prefix")
+        else "(offsetof(Metadata, down_prefixes) + alignof(Metadata) - 1) / alignof(Metadata) * alignof(Metadata)",
         "scratch_offset": "SCRATCH_OFFSET",
         "sync_bytes": "SYNC_BYTES",
         "pes": "PES",
@@ -1166,17 +1170,39 @@ def column_lifetimes(slots, geometry, manifest):
                 check(layer, 22, target, 0, (source, None), {(target, p) for p in range(pes)}, (target, 0), 1)
 
 
-def gate_word_scope(layer, role, slot, write, value):
+def gate_word_scope(layer, role, slot, write, value, *, local_prefix=False):
+    if local_prefix and role == GATE_PART_DONE and slot == DOWN_LOCAL_READY_SLOT:
+        return (27, 4) if write and not value else (layer, 3)
     require(role == FFN_NORM_READY or slot == 0, "Gate/up word outside its slot")
     return (27, 4) if role == FFN_NORM_READY and write and not value else (layer, 3)
 
 
-def gate_lifetimes(slots, gate, cut, cores, pes, roles, packed):
+def gate_lifetimes(slots, gate, cut, cores, pes, roles, packed, manifest):
     def addr(layer, core, role, pe=0):
         return ((layer * roles + role) * cores + core) * pes * 4 + pe * 4
 
     finishers = {}
     for layer, partners in enumerate(gate):
+        for group in range(pes):
+            tail = manifest["hidden_archive_cores"][layer] if manifest.get("hidden_archive_cores") else ()
+            for core in down_group_cores(layer, group, tail):
+                if not down_local_prefix(manifest, layer, group, core):
+                    continue
+                rows = slots.pop(addr(layer, core, GATE_PART_DONE, DOWN_LOCAL_READY_SLOT), [])
+                done = slots[addr(layer, core, GATE_PART_DONE)]
+                [last] = [r for r in done if r[4] and r[5] == pes]
+                [publish] = [r for r in rows if r[4] and r[5] == 1]
+                [reset] = [r for r in rows if r[4] and not r[5]]
+                loads = [r for r in rows if not r[4]]
+                require(
+                    last[1] <= publish[0]
+                    and publish[2:4] == last[2:4]
+                    and reset[2:4] == (core, 0)
+                    and len(loads) == pes
+                    and {r[2:4] for r in loads} == {(core, pe) for pe in range(pes)}
+                    and all(publish[0] <= r[1] <= reset[0] and r[5] == 1 for r in loads),
+                    "Invalid local Down row lifetime",
+                )
         for core, partner in enumerate(partners):
             if not partner:
                 continue
@@ -1283,7 +1309,9 @@ def kernel_sync(run, capacity, manifest, coalesced):
             )
             if gate_word or pipeline and (role >= 16 or chunk_schedule and role == 12):
                 scope = (
-                    gate_word_scope(word_layer, role, author, write, value)
+                    gate_word_scope(
+                        word_layer, role, author, write, value, local_prefix=manifest.get("down_local_prefix", False)
+                    )
                     if gate_word
                     else residual_rms_scope(word_layer, owner, write, value, core_count, role)
                     if role in (23, 24)
@@ -1444,7 +1472,9 @@ def kernel_sync(run, capacity, manifest, coalesced):
         local_projection_lifetimes(lane_slots, layer_count, core_count, pe_count, roles, 6)
     if column_groups:
         column_lifetimes(lane_slots, (layer_count, core_count, pe_count, roles), manifest)
-    gate_lifetimes(lane_slots, gate, cut, core_count, pe_count, roles, manifest.get("packed_gate_carry", False))
+    gate_lifetimes(
+        lane_slots, gate, cut, core_count, pe_count, roles, manifest.get("packed_gate_carry", False), manifest
+    )
     if pipeline:
         cross_layer_lifetimes(lane_slots, layer_count, core_count, pe_count, roles, manifest, residual_publishers)
     require(not lane_slots, "Unexpected archive lane word")
@@ -1467,7 +1497,7 @@ def audit(run, model, reference, spec):
     config = read(spec)
     hw = config["hardware"]
     reserve = config["runtime"]["sram_reserve_bytes_per_core"]
-    abi, tiles = kernel_layout(layout)
+    abi, tiles = kernel_layout(layout, manifest)
     cores = core_placement(layout, abi, hw, reserve)
     prove = checkpoint(model, reference, layout, manifest)
     kv = layout["global_kv"]

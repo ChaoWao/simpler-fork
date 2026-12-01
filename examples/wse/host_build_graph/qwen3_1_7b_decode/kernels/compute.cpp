@@ -1289,6 +1289,11 @@ struct Run {
         return {low, high};
     }
 
+    std::pair<unsigned, unsigned> down_local_prefix() const {
+        const auto &columns = meta.down_prefixes[layer];
+        return {columns[0], columns[1]};
+    }
+
     // The collective publication covers the original record lengths and the producer's local rows.
     void reuse_ffn_edge(
         Scratch &s, unsigned first, unsigned stop, unsigned &row, unsigned &rows, unsigned &offset, unsigned &bytes
@@ -1466,7 +1471,7 @@ struct Run {
     }
     void compute_down_chunks(
         Scratch &s, unsigned first, unsigned col0, unsigned width, const unsigned *boundaries, unsigned batch,
-        float *partials
+        float *partials, std::pair<unsigned, unsigned> prefix
     ) const {
         constexpr unsigned rows = RESIDUAL_LANE_ROWS / PES;
         const auto begin = qwen_trace::begin();
@@ -1476,8 +1481,11 @@ struct Run {
             for (unsigned remaining = batch; remaining; remaining &= remaining - 1) {
                 const unsigned chunk = __builtin_ctz(remaining), col = chunk * DOWN_ROUND_STEP;
                 auto *sum = partials + chunk * rows + row;
-                std::fill_n(sum, OUTPUT_ROWS_PER_PE, 0.f);
-                down.accumulate(col, std::min(width, col + DOWN_ROUND_STEP), next_boundary, sum);
+                const bool started = prefix.second > prefix.first && col + col0 == prefix.first;
+                if (!started) std::fill_n(sum, OUTPUT_ROWS_PER_PE, 0.f);
+                const unsigned begin_column = started ? prefix.second - col0 : col;
+                const unsigned end_column = std::min(width, col + DOWN_ROUND_STEP);
+                if (begin_column < end_column) down.accumulate(begin_column, end_column, next_boundary, sum);
             }
         }
         // The stage record encodes the set of K blocks completed by this PE.
@@ -1537,7 +1545,8 @@ struct Run {
     }
     void down_column_project(Scratch &s) const {
         const unsigned column_group = down_column_group(), row_lane = down_row_lane();
-        read_ffn_stream(s, ffn_collector(pe), column_group);
+        const auto prefix = down_local_prefix();
+        if (!prefix.second) read_ffn_stream(s, ffn_collector(pe), column_group);
 
         constexpr unsigned rows = RESIDUAL_LANE_ROWS / PES;
         constexpr unsigned max_chunks = MAX_DOWN_CHUNKS;
@@ -1557,6 +1566,23 @@ struct Run {
         }
         boundaries[count] = width;
         auto *partials = temporary_partial_sums(s);
+        if (prefix.first < prefix.second) {
+            wait_shards(ready_slot(GATE_PART_DONE) + DOWN_LOCAL_READY_SLOT, 1);
+            const auto begin = qwen_trace::begin();
+            const unsigned local_begin = prefix.first - col0, local_end = prefix.second - col0;
+            const unsigned chunk = local_begin / DOWN_ROUND_STEP;
+            for (unsigned row = 0; row < rows; row += OUTPUT_ROWS_PER_PE) {
+                gemv::Projection down(
+                    weight(w.down) + (first + row) * width, s.ffn_input + col0, width, boundaries.data()
+                );
+                auto *sum = partials + chunk * rows + row;
+                std::fill_n(sum, OUTPUT_ROWS_PER_PE, 0.f);
+                unsigned next_boundary = 1;
+                down.accumulate(local_begin, local_end, next_boundary, sum);
+            }
+            qwen_trace::stage(begin, layer, DOWN_LOCAL_PREFIX_COMPUTE, core, pe);
+            read_ffn_stream(s, ffn_collector(pe), column_group);
+        }
         std::array<unsigned, max_chunks> inputs{};
         unsigned needed = 0;
         for (unsigned chunk = 0; chunk < chunks; ++chunk) {
@@ -1579,7 +1605,7 @@ struct Run {
                 acquired |= acquire_projection_inputs(FFN_INPUT_READY, needed & ~acquired, true);
                 continue;
             }
-            compute_down_chunks(s, first, col0, width, boundaries.data(), batch, partials);
+            compute_down_chunks(s, first, col0, width, boundaries.data(), batch, partials, prefix);
             completed |= batch;
         }
 
@@ -1880,6 +1906,8 @@ struct Run {
                 if (source.ffn_lane_overlaps(pe, cuts[group], cuts[group + 1]))
                     clear_slot(source.ready_slot(FFN_INPUT_READY) + pe);
                 if (source.down_column_group() && pe == 0) clear_slot(source.ready_slot(DOWN_CARRY_READY));
+                if (pe == 0 && source.down_local_prefix().second)
+                    clear_slot(source.ready_slot(GATE_PART_DONE) + DOWN_LOCAL_READY_SLOT);
             }
             if (core == source.ffn_collector(pe)) {
                 for (unsigned group = 0; group < PES; ++group) {
@@ -2178,6 +2206,7 @@ struct Run {
         if (!publish_shard(all, PES)) return;
         if (finish) {
             const unsigned lane = core / FFN_COLLECTOR_WIDTH, collector = ffn_collector(lane);
+            if (down_local_prefix().second) store_ready(all + DOWN_LOCAL_READY_SLOT, 1);
             write_gate_stream(s, collector, low_core, blocks);
             publish_shard(collector_slot(layer, lane), FFN_PACKETS_PER_COLLECTOR);
             clear_slot(ready_slot(GATE_CARRY_READY));

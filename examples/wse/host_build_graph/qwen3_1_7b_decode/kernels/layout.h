@@ -66,6 +66,7 @@ constexpr unsigned OUTPUT_CARRY_READY = 25;
 constexpr unsigned QKV_CARRY_READY = 26;
 constexpr unsigned GATE_PART_DONE = 27;
 constexpr unsigned GATE_CARRY_READY = 28;
+constexpr unsigned DOWN_LOCAL_READY_SLOT = 1;
 constexpr unsigned PROJECTION_ROUND_STEP = 296;
 constexpr unsigned GATE_COLUMN_SPLIT = 3 * PROJECTION_ROUND_STEP;
 constexpr unsigned GATE_PAIR_ROWS = 2 * MAX_FFN;
@@ -103,6 +104,7 @@ constexpr unsigned GATE_SLICE_COMPUTE = QKV_ROTARY_PREPARE + 1;
 constexpr unsigned GATE_CARRY_FOLD = GATE_SLICE_COMPUTE + 1;
 constexpr unsigned OUTPUT_CHUNK_COMPUTE = GATE_CARRY_FOLD + 1;
 constexpr unsigned GATE_CHUNK_COMPUTE = OUTPUT_CHUNK_COMPUTE + 3;
+constexpr unsigned DOWN_LOCAL_PREFIX_COMPUTE = GATE_CHUNK_COMPUTE + 15;
 
 // All offsets are bytes relative to the owning Core's local window.
 struct LayerWeights {
@@ -119,6 +121,7 @@ struct Metadata {
     uint8_t ffn_collectors[LAYERS][PES];
     uint8_t down_tail_ranks[LAYERS][PES];
     uint8_t ffn_first_shards[LAYERS][PES];
+    uint16_t down_prefixes[LAYERS][2];
 };
 static_assert(sizeof(Metadata) <= METADATA_BYTES);
 

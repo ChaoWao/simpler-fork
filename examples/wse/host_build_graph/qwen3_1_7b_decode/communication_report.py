@@ -18,6 +18,7 @@ from pathlib import Path
 from string import Template
 
 from .gate_projection import (
+    DOWN_LOCAL_READY_SLOT,
     FFN_NORM_READY,
     FFN_SPILL_BYTES,
     GATE_CARRY_READY,
@@ -26,6 +27,7 @@ from .gate_projection import (
     decode_ffn_spill,
     direct_ffn_packet,
     down_group_cores,
+    down_local_prefix,
     down_residual_refetches,
     ffn_packet_spans,
     ffn_row_bounds,
@@ -79,6 +81,7 @@ GATE_CARRY_FOLD = GATE_SLICE_COMPUTE + 1
 OUTPUT_CHUNK_COMPUTE = GATE_CARRY_FOLD + 1
 GATE_CHUNK_COMPUTE = OUTPUT_CHUNK_COMPUTE + 3
 GATE_CHUNK_LIMIT = GATE_CHUNK_COMPUTE + 15
+DOWN_LOCAL_PREFIX_COMPUTE = GATE_CHUNK_LIMIT
 
 
 def read_json(path):
@@ -381,6 +384,7 @@ class Communication:
         return rank < 32 and (stage == 1 or rank % self.pes == 0)
 
     def inline_stages(self):
+        self.down_prefix_stages = {}
         names = {1: "QKV", 2: "ATTENTION"}
         if self.resident_decoder:
             names[3] = self.ffn_stage
@@ -401,6 +405,14 @@ class Communication:
                 self.output_batches[key].append((begin, end, stage - OUTPUT_CHUNK_COMPUTE + 1))
                 first, last = self.output_computes.get(key, (begin, end))
                 self.output_computes[key] = min(first, begin), max(last, end)
+                continue
+            if stage == DOWN_LOCAL_PREFIX_COMPUTE:
+                key = layer, core, pe
+                require(
+                    self.manifest.get("down_local_prefix") and key not in self.down_prefix_stages,
+                    "Unexpected local Down work",
+                )
+                self.down_prefix_stages[key] = begin, end
                 continue
             if stage == GATE_SLICE_COMPUTE or GATE_CHUNK_COMPUTE <= stage < GATE_CHUNK_LIMIT:
                 require(self.gate, "Unexpected Gate/up interval")
@@ -1661,6 +1673,7 @@ class Communication:
             )
 
     def gate_column_sync(self, words):
+        self.down_prefix_acquires = {}
         for layer, partners in enumerate(self.gate):
             for core, partner in enumerate(partners):
                 if not partner:
@@ -1670,6 +1683,20 @@ class Communication:
                 self.counted_word(rows, {(core, pe) for pe in range(self.pes)}, set(), (core, last[3]))
                 self.gate_finishers[layer, core] = last
                 self.record_gate_compute(words, layer, core, partner)
+            for group in range(self.pes):
+                for core in self.down_group_cores(layer, group):
+                    if not down_local_prefix(self.manifest, layer, group, core):
+                        continue
+                    last = self.gate_finishers[layer, core]
+                    writes, loads, _ = self.counted_word(
+                        words.pop((layer, GATE_PART_DONE, core, DOWN_LOCAL_READY_SLOT)),
+                        {(core, last[3])},
+                        {(core, pe) for pe in range(self.pes)},
+                        (core, 0),
+                    )
+                    require(last[1] <= writes[0][0], "Local Down rows published before Gate/up completes")
+                    for _, end, _, pe, *_ in loads:
+                        self.down_prefix_acquires[layer, core, pe] = end
             for core, partner in enumerate(partners):
                 if partner < 0:
                     self.record_gate_carry(words, layer, -partner - 1, core)
@@ -2157,6 +2184,7 @@ class Communication:
                 for begin, acquired, core, pe, task, _, observed in receives:
                     require(start <= acquired <= clears[0][0] and observed == raw, "FFN column range lifetime")
                     self.ffn_acquires[layer, core, pe] = acquired
+                    self.ffn_range_publications[layer, core, pe] = start
                     if core != source:
                         dst = panel["offset"] + lane * (panel["bytes"] // self.pes)
                         edge = (
@@ -2232,6 +2260,7 @@ class Communication:
 
     def down_group_compute(self, words, layer, group, lane, core, dependencies):
         acquired, last_input = self.down_input_sync(words, layer, core)
+        prefix = down_local_prefix(self.manifest, layer, group, core)
         first_column, end_column = self.manifest["down_column_cuts"][layer][group : group + 2]
         carry_published = None
         carry_waits = {}
@@ -2270,6 +2299,37 @@ class Communication:
         for pe in range(self.pes):
             start, stop, task, _ = self.windows[layer, 3, core, pe]
             overlap = early = 0
+            if prefix:
+                key = layer, core, pe
+                acquired_at = self.down_prefix_acquires.pop(key)
+                begin, end = self.down_prefix_stages.pop(key)
+                band = core // (self.deployed_cores // self.pes)
+                ready = self.ffn_range_publications[layer, core, band]
+                require(
+                    start <= acquired_at <= begin <= end <= carry_waits.get(pe, stop),
+                    "Early Down input outside its lifetime",
+                )
+                self.sync["down_prefix_intervals"] += 1
+                self.sync["down_prefix_intervals_before_remote"] += begin < ready
+                self.sync["down_prefix_intervals_completed_before_remote"] += end <= ready
+                self.add(
+                    begin,
+                    core,
+                    pe,
+                    "Down local prefix GEMV",
+                    "qwen.stage",
+                    {
+                        "layer": layer,
+                        "task_id": task,
+                        "input_columns": [list(prefix)],
+                        "column_group": group,
+                        "collector_band": band,
+                        "before_remote_ready_ns": max(0, min(end, ready) - begin),
+                    },
+                    "X",
+                    dur=(end - begin) / 1000,
+                )
+                start = end
             for begin, end, chunks in self.down_compute_spans(layer, core, pe, acquired[pe], dependencies):
                 require(start <= begin <= end <= carry_waits.get(pe, stop), "Down column GEMV outside its PE stage")
                 span_before_carry = max(0, min(end, carry_published) - begin) if carry_published is not None else 0
@@ -2283,6 +2343,12 @@ class Communication:
                     )
                     for chunk in chunks
                 ] or [(first_column, end_column)]
+                if prefix:
+                    columns = [(prefix[1] if lo == prefix[0] else lo, hi) for lo, hi in columns]
+                    columns = [(lo, hi) for lo, hi in columns if lo < hi]
+                    if not columns:
+                        start = end
+                        continue
                 self.add(
                     begin,
                     core,
@@ -2326,6 +2392,7 @@ class Communication:
         self.ffn_edge_paths = {}
         if not self.column_groups:
             return
+        self.ffn_range_publications = {}
         shards, _ = self.ffn_weight_shards()
         for layer in self.manifest["layers"]:
             self.ffn_column_ranges(words, layer, shards)
@@ -2334,7 +2401,12 @@ class Communication:
                 for lane, core in enumerate(self.down_group_cores(layer, group)):
                     self.down_group_compute(words, layer, group, lane, core, dependencies)
         require(
-            not words and not self.down_local_chunks and not self.down_chunk_batches, "Unexpected Down column records"
+            not words
+            and not self.down_local_chunks
+            and not self.down_chunk_batches
+            and not self.down_prefix_stages
+            and not self.down_prefix_acquires,
+            "Unexpected Down column records",
         )
 
     def split_output_packet(self, rows, expected):
@@ -3372,9 +3444,15 @@ class Communication:
         if self.gate and (
             role in (GATE_PART_DONE, GATE_CARRY_READY) or role == FFN_NORM_READY and self.gate[wlayer][wcore]
         ):
-            reset = role == FFN_NORM_READY and store and not value
+            local_prefix = (
+                self.manifest.get("down_local_prefix") and role == GATE_PART_DONE and slot == DOWN_LOCAL_READY_SLOT
+            )
+            reset = (role == FFN_NORM_READY or local_prefix) and store and not value
             scope = (self.manifest["layers"][-1], "VOCAB") if reset else (wlayer, self.ffn_stage)
-            require((layer, name) == scope and (role == FFN_NORM_READY or slot == 0), "Gate/up synchronization scope")
+            require(
+                (layer, name) == scope and (role == FFN_NORM_READY or slot == 0 or local_prefix),
+                "Gate/up synchronization scope",
+            )
             gate_words[address].append(record)
             if role == FFN_NORM_READY and store and value:
                 norm_publications[layer, core, pe] = beg, end, task

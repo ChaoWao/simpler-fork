@@ -5,11 +5,11 @@ description: Capture or replay WSE memory access in an offline HTML animation an
 
 # Replay WSE memory access
 
-For Qwen3-1.7B on wsesim, render an existing capture first. If a capture is unavailable, record one full decode. Use the [instruction-level workflow](#capture-scalar-and-tile-accesses) when the request calls for individual scalar instructions or PTO Tile operands.
+For Qwen3-1.7B on wsesim, render an existing capture first. If a capture is unavailable, record one full decode. The renderer writes the offline animation `memory-replay.html` and its companion Perfetto trace `<run-name>-communication.json` into the output directory. Use the [instruction-level workflow](#capture-scalar-and-tile-accesses) when the request calls for individual scalar instructions or PTO Tile operands.
 
 ## Render an existing Qwen capture
 
-Run from the repository root in the project-local virtual environment. Use the checkout that produced the capture so its transfer and layout definitions match. Set `run` to a successful full decode capture. Keep the capture directory intact, including `manifest.json`, `layout.json`, `phase_names.json`, `calendar.json`, `chip_swimlane_records.json` and `transfers/`. Rendering can run without the model checkpoint.
+Run from the repository root in the project-local virtual environment. Use the checkout that produced the capture so its transfer and layout definitions match. Set `run` to a successful full decode capture. Keep the capture directory intact, including `manifest.json`, `layout.json`, `phase_names.json`, `calendar.json`, `chip_swimlane_records.json` and `transfers/`. The renderer can use these saved records without a model checkpoint or another simulation run.
 
 ```bash
 source .venv/bin/activate
@@ -24,11 +24,11 @@ python -m "$module.memory_replay" --run "$run" --output "$view" &&
 - Open `memory-replay.html` locally. Start at **Host initial state** and press **Play**. Weights move to Core SRAM and the KV prefix moves to Global. Use **Jump to** for a layer, a copy category, or **Logits readback**. Select **Every record** to step through transfers and see the issuing Core / PE, endpoints, offsets and payload bytes. A dashed border marks the source and a solid border marks the destination. **Deployment and tasks** plays milestones.
 - Open `*-communication.json` in Perfetto. Find the issuing PE and the copy category to inspect overlap with computation and synchronization from the same run. Replay steps are ordered by completion. Use the recorded start and end timestamps to resolve overlaps.
 
-Return both absolute paths and keep the files together. The HTML embeds the replay data. Position ranges are half-open and relative to the named memory window. The Host upload and logits readback records mark `worker.copy_to()` and `worker.copy_from()`. PE-private buffers can lack a window offset.
+Return both absolute paths and keep the files together. Link the HTML first when the user asks for the animation. Its replay data is embedded, and its trace link opens the adjacent JSON file. Position ranges are half-open and relative to the named memory window. The Host upload and logits readback records mark `worker.copy_to()` and `worker.copy_from()`. PE-private buffers can lack a window offset.
 
 For example, jump to **FFN input gather** and check the issuer, operation and both ranges. The receiving PE issues the read. If both endpoints are Local SRAM and their Core IDs differ, count the recorded length once as cross-Core payload. Use the packed length shown in the record. Global KV traffic, Host copies and synchronization have separate categories. **Local FFN rows reused**, when present, shows which rows were already available on the receiving Core and the packed bytes that read skipped.
 
-The replay draws explicit application copies and calendar synchronization. Some direct local input accesses appear as derived compute intervals in Perfetto. Use the instruction-level workflow to inspect individual loads and stores. Use timestamps to inspect ordering and overlap within the simulated run. They include CPU scheduling and capture overhead.
+The replay draws explicit application copies and calendar synchronization. It also shows measured stage intervals such as **Down local prefix GEMV** in Perfetto, which uses activation rows already in Local SRAM. For individual loads and stores, use the instruction-level workflow. The simulated timestamps include CPU scheduling and capture overhead.
 
 ## Capture Qwen decode
 

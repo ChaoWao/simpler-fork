@@ -429,6 +429,7 @@ def run(options):
                 "ffn_coalesced_upload": len(layers) > 1,
                 "direct_ffn_spill": len(layers) > 1,
                 "ffn_local_edges": len(layers) > 1,
+                "down_local_prefix": len(layers) > 1,
                 "ffn_first_shards": [list(meta[0].ffn_first_shards[layer]) for layer in layers]
                 if len(layers) > 1
                 else [],

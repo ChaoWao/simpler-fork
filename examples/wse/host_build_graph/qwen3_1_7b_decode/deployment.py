@@ -28,6 +28,7 @@ from .gate_projection import (
     ffn_widths,
     gate_partners,
     prefer_local_gate_publishers,
+    retained_down_prefix,
 )
 from .output_projection import OUTPUT_COLUMN_CUTS, OUTPUT_TAIL_BYTES, QKV_COLUMN_CUTS, output_compute_ranks
 
@@ -79,6 +80,7 @@ class Metadata(ct.Structure):
         ("ffn_collectors", (ct.c_uint8 * 4) * LAYERS),
         ("down_tail_ranks", (ct.c_uint8 * 4) * LAYERS),
         ("ffn_first_shards", (ct.c_uint8 * 4) * LAYERS),
+        ("down_prefixes", (ct.c_uint16 * 2) * LAYERS),
     ]
 
 
@@ -264,6 +266,12 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initi
             if head_owned_qkv:
                 group, lane = divmod(index, 4)
                 cuts = meta.down_cuts[layer]
+                band = core // (CORES // PES)
+                down_prefix = retained_down_prefix(
+                    layer, group, core, cuts, partners, collectors[band], meta.ffn_first_shards[layer][band]
+                )
+                if down_prefix is not None:
+                    meta.down_prefixes[layer][:] = down_prefix
                 put(
                     weights,
                     "down",
