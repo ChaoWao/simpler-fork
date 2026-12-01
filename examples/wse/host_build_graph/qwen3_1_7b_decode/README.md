@@ -132,6 +132,9 @@ same Core, the Host records the leading column range in the deployment
 metadata. The last Gate/up writer publishes readiness on that Core. Each
 Down PE accumulates the local rows before fetching its FFN range and
 continues from the same FP32 partial sum at a producer-shard boundary.
+This also applies to a Down Core whose Gate/up shard has no partner. Its
+export PE publishes readiness after acquiring the four activation shards.
+Down consumes the prefix directly from the raw Gate/up output buffer.
 **Down local prefix GEMV** in Perfetto shows the columns and how much of
 the interval ran before the remote range was published.
 The partial sums occupy disjoint spans of the vocabulary scratch. Each group's
@@ -174,14 +177,20 @@ incoming carry. The group attaches them to the existing carry for PE 2
 and PE 3, which each restore their own rows at the destination. The replay
 reports the residual columns and measured suffix bytes on that copy.
 Each Attention PE uses one 128-row Local SRAM buffer. In full decode,
-the PEs prefetch their entire K prefix before acquiring the Q0 and Q1
-operands for scoring. Each PE copies its contiguous prefix in one
-transfer. The new token waits for its own K or V append and reuses the
-buffer after the prefix has been consumed. In full decode, two PEs each
+a Q0/Q1 projection PE can fetch its K prefix after loading the old residual
+if the previous layer's RMS scale is pending. Otherwise it fetches before
+acquiring the QKV carry. Scoring uses these same pages. Each PE copies its
+contiguous prefix in one transfer. The new token waits for its own K or V
+append and reuses the buffer after the prefix is consumed. In full decode, two PEs each
 wait for all four score slices and compute one query head's exponentials
-and denominator in token order. The other two prefetch their V prefixes as
+and denominator in token order. The scoring PEs record their slice maxima
+in a 32-byte field per Core. With alignment, this adds 64 bytes to the
+scratch allocation. Each softmax owner merges its head's four maxima
+before computing exponentials. The other two PEs prefetch their V prefixes as
 soon as their own scores are published. The replay's **V prefix prefetch**
 jump opens an observed read that began before the last score publication.
+The **K prefetch while waiting for RMS** jump shows the overlap with the
+preceding layer's RMS scale publication.
 Each PE converts a BF16
 K or V element to FP32 once for both query heads. The queries keep separate
 accumulators and their original reduction and rounding order. The replay

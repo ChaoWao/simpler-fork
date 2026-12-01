@@ -24,6 +24,7 @@ from simpler_setup.kernel_compiler import KernelCompiler
 from .gate_projection import (
     DOWN_LOCAL_READY_SLOT,
     FFN_NORM_READY,
+    FFN_SHARD_READY,
     FFN_SPILL_BYTES,
     GATE_CARRY_READY,
     GATE_COLUMN_SPLIT,
@@ -1052,7 +1053,7 @@ def binary_word_lifetimes(slots, geometry, width, archive_pull, manifest):
             root = (4 * layer + layer % 4) % core_count
             head = (owner - root) % core_count // pe_count
             readers = {(layer + head + h) % pe_count for h in range(2)}
-        elif role == 11:
+        elif role == FFN_SHARD_READY:
             readers = {(owner + layer) % pe_count}
         else:
             readers = set(range(pe_count))
@@ -1177,7 +1178,7 @@ def gate_word_scope(layer, role, slot, write, value, *, local_prefix=False):
     return (27, 4) if role == FFN_NORM_READY and write and not value else (layer, 3)
 
 
-def gate_lifetimes(slots, gate, cut, cores, pes, roles, packed, manifest):
+def gate_lifetimes(slots, binary_slots, gate, cut, cores, pes, roles, packed, manifest):
     def addr(layer, core, role, pe=0):
         return ((layer * roles + role) * cores + core) * pes * 4 + pe * 4
 
@@ -1189,14 +1190,28 @@ def gate_lifetimes(slots, gate, cut, cores, pes, roles, packed, manifest):
                 if not down_local_prefix(manifest, layer, group, core):
                     continue
                 rows = slots.pop(addr(layer, core, GATE_PART_DONE, DOWN_LOCAL_READY_SLOT), [])
-                done = slots[addr(layer, core, GATE_PART_DONE)]
-                [last] = [r for r in done if r[4] and r[5] == pes]
+                if partners[core]:
+                    done = slots[addr(layer, core, GATE_PART_DONE)]
+                    [last] = [r for r in done if r[4] and r[5] == pes]
+                    complete, exporter = last[1], last[3]
+                else:
+                    exporter = (core + layer) % pes
+                    shard_acquires = [
+                        end
+                        for member in range(pes)
+                        for _, end, reader, write, value in binary_slots.get(
+                            addr(layer, core, FFN_SHARD_READY, member), ()
+                        )
+                        if not write and reader == exporter and value == 1
+                    ]
+                    require(len(shard_acquires) == pes, "Local Down rows lack completed FFN shards")
+                    complete = max(shard_acquires)
                 [publish] = [r for r in rows if r[4] and r[5] == 1]
                 [reset] = [r for r in rows if r[4] and not r[5]]
                 loads = [r for r in rows if not r[4]]
                 require(
-                    last[1] <= publish[0]
-                    and publish[2:4] == last[2:4]
+                    complete <= publish[0]
+                    and publish[2:4] == (core, exporter)
                     and reset[2:4] == (core, 0)
                     and len(loads) == pes
                     and {r[2:4] for r in loads} == {(core, pe) for pe in range(pes)}
@@ -1473,7 +1488,7 @@ def kernel_sync(run, capacity, manifest, coalesced):
     if column_groups:
         column_lifetimes(lane_slots, (layer_count, core_count, pe_count, roles), manifest)
     gate_lifetimes(
-        lane_slots, gate, cut, core_count, pe_count, roles, manifest.get("packed_gate_carry", False), manifest
+        lane_slots, slots, gate, cut, core_count, pe_count, roles, manifest.get("packed_gate_carry", False), manifest
     )
     if pipeline:
         cross_layer_lifetimes(lane_slots, layer_count, core_count, pe_count, roles, manifest, residual_publishers)

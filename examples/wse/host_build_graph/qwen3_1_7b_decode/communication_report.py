@@ -20,6 +20,7 @@ from string import Template
 from .gate_projection import (
     DOWN_LOCAL_READY_SLOT,
     FFN_NORM_READY,
+    FFN_SHARD_READY,
     FFN_SPILL_BYTES,
     GATE_CARRY_READY,
     GATE_PART_DONE,
@@ -1187,6 +1188,19 @@ class Communication:
                 self.sync["prefix_kv_pages_before_append"] += 1
         details: dict[str, object] = {"kv_operand": "V" if kind else "K", "kv_tokens": [timestep, stop]}
         if not kind and inline and stop <= position:
+            carry = self.qkv_carry_waits.get((layer, core, pe))
+            if carry and end <= carry[0]:
+                self.sync["key_pages_before_qkv_carry_wait"] += 1
+                details["before_qkv_carry_wait"] = True
+                overlap = max(0, min(end, carry[1]) - begin)
+                self.sync["key_prefetch_before_qkv_carry_pe_ns"] += overlap
+                details["qkv_carry_overlap_ns"] = overlap
+            scale = self.scale_releases.get(("hidden", layer - 1))
+            if scale is not None and begin < scale:
+                overlap = min(end, scale) - begin
+                self.sync["key_prefetch_before_hidden_rms_pe_ns"] += overlap
+                self.sync["key_pages_started_before_hidden_rms"] += 1
+                details["hidden_rms_overlap_ns"] = overlap
             query_words = (0,) if self.manifest.get("attention_query_pair_ready") else (0, 1)
             if end <= max(self.qkv_head_releases[layer, core, query] for query in query_words):
                 self.sync["key_pages_before_queries_ready"] += 1
@@ -1672,7 +1686,7 @@ class Communication:
                 dur=(end - begin) / 1000,
             )
 
-    def gate_column_sync(self, words):
+    def gate_column_sync(self, words, signals, role_count):
         self.down_prefix_acquires = {}
         for layer, partners in enumerate(self.gate):
             for core, partner in enumerate(partners):
@@ -1687,14 +1701,27 @@ class Communication:
                 for core in self.down_group_cores(layer, group):
                     if not down_local_prefix(self.manifest, layer, group, core):
                         continue
-                    last = self.gate_finishers[layer, core]
+                    if partners[core]:
+                        last = self.gate_finishers[layer, core]
+                        complete, exporter = last[1], last[3]
+                    else:
+                        exporter = (core + layer) % self.pes
+                        offset = ((layer * role_count + FFN_SHARD_READY) * self.deployed_cores + core) * self.pes * 4
+                        shard_acquires = [
+                            row[1]
+                            for member in range(self.pes)
+                            for row in signals.get((layer, offset + member * 4, 1), ())
+                            if row[2:4] == (core, exporter) and row[4] == "acquire"
+                        ]
+                        require(len(shard_acquires) == self.pes, "Local Down rows lack acquired FFN shards")
+                        complete = max(shard_acquires)
                     writes, loads, _ = self.counted_word(
                         words.pop((layer, GATE_PART_DONE, core, DOWN_LOCAL_READY_SLOT)),
-                        {(core, last[3])},
+                        {(core, exporter)},
                         {(core, pe) for pe in range(self.pes)},
                         (core, 0),
                     )
-                    require(last[1] <= writes[0][0], "Local Down rows published before Gate/up completes")
+                    require(complete <= writes[0][0], "Local Down rows published before Gate/up completes")
                     for _, end, _, pe, *_ in loads:
                         self.down_prefix_acquires[layer, core, pe] = end
             for core, partner in enumerate(partners):
@@ -3031,6 +3058,16 @@ class Communication:
             scale, loads = self.residual_rms_word(words.pop((layer, role, scale_word_core, 0)), reducer, readers, reset)
             require(max(peers) <= scale[0], "RMS scale precedes its partials")
             self.scale_releases[kind, layer] = scale[0]
+            if not attention:
+                self.add(
+                    scale[0],
+                    *reducer,
+                    "Publish hidden RMS scale",
+                    "qwen.kernel.sync",
+                    {"layer": layer, "task_id": scale[4]},
+                    "X",
+                    dur=(scale[1] - scale[0]) / 1000,
+                )
             for begin, end, core, pe, task, _, _ in loads:
                 self.scale_waits[kind, layer, core, pe] = begin, end
                 self.sync[f"{kind}_rms_scale_acquires"] += 1
@@ -3637,7 +3674,7 @@ class Communication:
             self.output_packet_sync(packets)
         if self.lane_residual:
             self.attention_sync(cross_layer_words, lane_events, norm_publications)
-        self.gate_column_sync(gate_words)
+        self.gate_column_sync(gate_words, signals, len(roles))
         self.collector_sync(collector_events, input_publications, packed_events)
         self.column_group_sync(column_words)
         if self.head_owned_qkv:

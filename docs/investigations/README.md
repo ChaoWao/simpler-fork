@@ -86,6 +86,8 @@ that ...".
 
 Newest first.
 
+- [2026-11 — Qwen wsesim Gate/up input packet placement](2026-11-wse-qwen-gate-input-packet-join.md) — reuses a transfer already needed by the adjacent residual owner and measures how joining inputs changes Gate/up readiness.
+- [2026-11 — Qwen wsesim first-layer overlap and residual transport](2026-11-wse-qwen-first-layer-overlap.md) — first-layer fusion exposes Output and Attention overlap, while the paired CPU runs give mixed decode timing. Residual exponent packing and Down placement have small estimated traffic gains.
 - [2026-11 — CntNotify ADD completion chains and SET-slot access](2026-11-a5-hbg-cnt-notify-add-deferred.md) — withdrawal history retained; SET-slot +0x08 access was subsequently verified and authorized for re-enablement without a driver update.
 - [2026-11 — CntNotify completion bitmaps with DAG bank reuse](2026-11-a5-hbg-cnt-notify-completion-reuse.md) — rejected: strict-ancestor bank reuse resolves the observed notification-capacity failure, but the twelve-case AICore L0 sum regresses 5.959%; MIX handshakes and the Host mapping pool remain.
 - [2026-11 — CntNotify task flags and admission tail](2026-11-a5-hbg-cnt-notify-task-flags.md) — rejected: twelve-case AICore L0 sum regresses 1.756%; paired L3 shows increased scheduling visits and primitive traffic despite moving control fields to SRAM.

@@ -129,6 +129,7 @@ class Scratch(ct.Structure):
             ("output_column_input", ct.c_uint16 * HIDDEN),
             ("ffn_spill", ct.c_uint8 * (LAYERS * FFN_SPILL_BYTES)),
             ("output_tail_packet", ct.c_uint8 * (512 + OUTPUT_TAIL_BYTES)),
+            ("score_max", ct.c_float * (PES * 2)),
         ]
     )
 
@@ -151,7 +152,11 @@ def down_column_cuts(layer):
     widths = ffn_widths(layer)
     collector_edges = [sum(widths[:core]) for core in (9, 18, 27)]
     candidates = [[DOWN_ROUND_STEP * (5 * lane - (short < lane)) for lane in range(1, 4)] for short in range(4)]
-    edges = min(candidates, key=lambda cuts: (sum(abs(a - b) for a, b in zip(cuts, collector_edges)), cuts))
+    # A short final group reduces packed FFN traffic at the existing owners in these layers.
+    if layer in (1, 10, 19, 22):
+        edges = candidates[-1]
+    else:
+        edges = min(candidates, key=lambda cuts: (sum(abs(a - b) for a, b in zip(cuts, collector_edges)), cuts))
     return [0, *edges, INTERMEDIATE]
 
 
@@ -268,7 +273,14 @@ def core_layout(core, checkpoint, sources, bases, *, head_owned_qkv=False, initi
                 cuts = meta.down_cuts[layer]
                 band = core // (CORES // PES)
                 down_prefix = retained_down_prefix(
-                    layer, group, core, cuts, partners, collectors[band], meta.ffn_first_shards[layer][band]
+                    layer,
+                    group,
+                    core,
+                    cuts,
+                    partners,
+                    collectors[band],
+                    meta.ffn_first_shards[layer][band],
+                    include_singletons=True,
                 )
                 if down_prefix is not None:
                     meta.down_prefixes[layer][:] = down_prefix

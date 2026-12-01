@@ -46,6 +46,8 @@ def transfer_semantic(args):
                 args.get("kv_tokens"),
                 args.get("before_queries_ready", False),
                 args.get("started_before_all_scores_ready", False),
+                args.get("before_qkv_carry_wait", False),
+                args.get("hidden_rms_overlap_ns"),
             ]
         )
     if "residual_bytes" in args:

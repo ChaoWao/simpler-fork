@@ -164,6 +164,7 @@ struct alignas(64) Scratch {
     // Each layer keeps its producer's packed slice live until all Down PEs have read it.
     uint8_t ffn_spill[LAYERS][FFN_SPILL_BYTES];
     uint8_t output_tail_packet[(RESIDUAL_LANE_ROWS / 2 + OUTPUT_TAIL_ROWS) * sizeof(BF16)];
+    float score_max[PES][2];
 };
 static_assert(std::is_standard_layout_v<Scratch>);
 static_assert(SCRATCH_OFFSET + sizeof(Scratch) < (100ULL << 20) - (256ULL << 10));

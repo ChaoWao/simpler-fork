@@ -15,6 +15,7 @@ GATE_PART_DONE = 27
 DOWN_LOCAL_READY_SLOT = 1
 GATE_CARRY_READY = 28
 FFN_NORM_READY = 4
+FFN_SHARD_READY = 11
 CORES = 36
 PES = 4
 HIDDEN = 2048
@@ -247,9 +248,15 @@ def local_ffn_edge(layer, partners, band, core, first, stop, split=None):
     return (low, high, low == first) if low == first or high == stop else None
 
 
-def retained_down_prefix(layer, group, core, cuts, partners, collector, first_shard):
+def retained_down_prefix(layer, group, core, cuts, partners, collector, first_shard, *, include_singletons=False):
     band = core // (CORES // PES)
-    if partners[core] >= 0 or core == collector or direct_ffn_packet(layer, cuts, partners, band, group) is not None:
+    partner = partners[core]
+    if (
+        partner > 0
+        or (partner == 0 and not include_singletons)
+        or core == collector
+        or direct_ffn_packet(layer, cuts, partners, band, group) is not None
+    ):
         return None
     rows = ffn_row_bounds(layer)
     band_start = band * (CORES // PES)
@@ -282,6 +289,7 @@ def down_local_prefix(manifest, layer, group, core):
         manifest["gate_columns"][layer],
         manifest["ffn_collectors"][layer][band],
         manifest["ffn_first_shards"][layer][band],
+        include_singletons=manifest.get("down_singleton_prefix", False),
     )
 
 

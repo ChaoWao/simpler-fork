@@ -448,7 +448,7 @@ struct Run {
         for (unsigned p = 0; p < 2; ++p)
             std::copy_n(raw + p * OUTPUT_ROWS_PER_PE, OUTPUT_ROWS_PER_PE, s.gathered[pair + p] + row);
     }
-    void project_qkv_columns(Scratch &s) const {
+    void project_qkv_columns(Scratch &s, bool key_prefetched = false) const {
         constexpr unsigned rows = OUTPUT_ROWS_PER_PE, projections = 2;
         static_assert(QKV_CHUNKS * rows * projections <= MAX_VOCAB / PES);
         const unsigned first = qkv_first(rank), end = qkv_end(rank), width = end - first;
@@ -500,6 +500,8 @@ struct Run {
         const bool finish = first != 0;
         // The other pair's gathered rows are idle on this Core.
         const unsigned carry_pair = pair ^ projections;
+        // The existing K prefix is readable while the Q0/Q1 column carry is still in flight.
+        if (finish && quarter == 0 && !key_prefetched) prefetch_kv_prefix(s, false);
         if (finish) receive_qkv_carry(s, pair, carry_pair, first_row);
         for (unsigned p = 0; p < projections; ++p) {
             auto *out = s.gathered[(finish ? pair : carry_pair) + p] + first_row;
@@ -578,18 +580,31 @@ struct Run {
             consume(pos, page[0]);
         }
     }
+    template <bool TrackMax>
     void scores(Scratch &s, bool prefetched) const {
+        constexpr float empty = -std::numeric_limits<float>::infinity();
+        std::array<float, 2> peaks{empty, empty};
         attention_rows(s, false, prefetched, [&](unsigned token_index, const BF16 *key) {
             const auto pair = query_dot_pair(s.prepared[0], s.prepared[1], key);
-            for (unsigned h = 0; h < pair.size(); ++h)
-                s.scores[h][token_index] = fp(bf(fp(bf(pair[h])) * (1.f / std::sqrt(128.f))));
+            for (unsigned h = 0; h < pair.size(); ++h) {
+                const float score = fp(bf(fp(bf(pair[h])) * (1.f / std::sqrt(128.f))));
+                s.scores[h][token_index] = score;
+                if constexpr (TrackMax) peaks[h] = std::max(peaks[h], score);
+            }
         });
+        if constexpr (TrackMax) std::copy(peaks.cbegin(), peaks.cend(), s.score_max[pe]);
+    }
+    static float score_max(const Scratch &s, unsigned head) {
+        float maximum = s.scores[head][0];
+        for (unsigned member = 0; member < PES; ++member)
+            maximum = std::max(maximum, s.score_max[member][head]);
+        return maximum;
     }
     unsigned first_softmax_pe() const { return (layer + group) % PES; }
     unsigned softmax_head() const { return (pe + PES - first_softmax_pe()) % PES; }
     void prepare_softmax(Scratch &s, unsigned head) const {
         const unsigned n = pos + 1;
-        const float maximum = *std::max_element(s.scores[head], s.scores[head] + n);
+        const float maximum = score_max(s, head);
         float denominator = 0;
         for (unsigned t = 0; t < n; ++t) {
             const float numerator = std::exp(s.scores[head][t] - maximum);
@@ -645,16 +660,14 @@ struct Run {
         }
         if (resident()) publish_context(s);
     }
-    void attention(Scratch &s) const {
-        const bool key_prefetched = paired_queries();
-        if (key_prefetched) prefetch_kv_prefix(s, false);
+    void attention(Scratch &s, bool key_prefetched = false) const {
         if (!paired_queries()) {
             prepare(s);
             rendezvous(7);
         }
         wait_head_input(0);
-        scores(s, key_prefetched);
         if (resident()) {
+            scores<true>(s, key_prefetched);
             publish_ready(8);
             const unsigned head = softmax_head();
             const bool value_prefetched = head >= 2;
@@ -669,6 +682,7 @@ struct Run {
                 wait_shards(ready + (first_softmax_pe() + h) % PES, 1);
             values<true>(s, value_prefetched);
         } else {
+            scores<false>(s, key_prefetched);
             rendezvous(8);
             values<false>(s);
         }
@@ -1370,6 +1384,7 @@ struct Run {
         const unsigned lane = core / FFN_COLLECTOR_WIDTH;
         const unsigned collector = ffn_collector(lane);
         if (resident()) {
+            if (down_local_prefix().second) store_ready(ready_slot(GATE_PART_DONE) + DOWN_LOCAL_READY_SLOT, 1);
             export_ffn_stream(s, collector);
         } else {
             auto &target = scratch(collector);
@@ -1571,14 +1586,18 @@ struct Run {
             const auto begin = qwen_trace::begin();
             const unsigned local_begin = prefix.first - col0, local_end = prefix.second - col0;
             const unsigned chunk = local_begin / DOWN_ROUND_STEP;
+            const bool pair_output = gate_partner() != 0;
+            const unsigned weight_first = pair_output ? 0 : local_begin;
+            const auto *input = pair_output ? s.ffn_input + col0 : s.ffn + (prefix.first - ffn_begin(core));
             for (unsigned row = 0; row < rows; row += OUTPUT_ROWS_PER_PE) {
                 gemv::Projection down(
-                    weight(w.down) + (first + row) * width, s.ffn_input + col0, width, boundaries.data()
+                    weight(w.down) + (first + row) * width + weight_first, input, width,
+                    pair_output ? boundaries.data() : nullptr
                 );
                 auto *sum = partials + chunk * rows + row;
                 std::fill_n(sum, OUTPUT_ROWS_PER_PE, 0.f);
                 unsigned next_boundary = 1;
-                down.accumulate(local_begin, local_end, next_boundary, sum);
+                down.accumulate(local_begin - weight_first, local_end - weight_first, next_boundary, sum);
             }
             qwen_trace::stage(begin, layer, DOWN_LOCAL_PREFIX_COMPUTE, core, pe);
             read_ffn_stream(s, ffn_collector(pe), column_group);
@@ -1768,8 +1787,8 @@ struct Run {
             );
         }
     }
-    void receive_qkv_input(Scratch &s, unsigned previous) const {
-        if (!qkv_input_lane(rank, pe)) return;
+    bool receive_qkv_input(Scratch &s, unsigned previous) const {
+        if (!qkv_input_lane(rank, pe)) return false;
         const unsigned source = hidden_archive_core(previous, pe);
         const auto *data = scratch(source).hidden_fallback[previous];
         const unsigned slot = hidden_slot(previous, pe);
@@ -1793,9 +1812,13 @@ struct Run {
         } else {
             read_residual_input(s, source, data, s.hidden, slot);
         }
-        const float inverse = acquire_rms(residual_rms_slot(previous, HIDDEN_RMS_READY, 0));
+        const unsigned scale = residual_rms_slot(previous, HIDDEN_RMS_READY, 0);
+        const bool prefetch_key = quarter == 0 && !(__atomic_load_n(sync_ready + scale, __ATOMIC_RELAXED) & RMS_READY);
+        if (prefetch_key) prefetch_kv_prefix(s, false);
+        const float inverse = acquire_rms(scale);
         normalize_columns(s, s.hidden, w.pre_norm, inverse, first, end);
         publish_ready(QKV_INPUT_READY);
+        return prefetch_key;
     }
     void receive_normalized_hidden(Scratch &s, unsigned source_layer) const {
         const unsigned source = hidden_archive_core(source_layer, pe);
@@ -1843,7 +1866,7 @@ struct Run {
     void run_head_attention(Scratch &s) const {
         if (quarter != 0) return;
         const auto begin = qwen_trace::begin();
-        for_stage(layer, ATTENTION).attention(s);
+        for_stage(layer, ATTENTION).attention(s, true);
         qwen_trace::stage(begin, layer, ATTENTION, core, pe);
     }
     void next_attention(Scratch &s, bool &rotary_ready) const {
@@ -1855,8 +1878,8 @@ struct Run {
             next.prepare_rotary(s);
             rotary_ready = true;
         }
-        next.receive_qkv_input(s, layer);
-        next.project_qkv_columns(s);
+        const bool key_prefetched = next.receive_qkv_input(s, layer);
+        next.project_qkv_columns(s, key_prefetched);
         qwen_trace::stage(qkv_begin, next_layer, QKV, core, pe);
         next.run_head_attention(s);
     }

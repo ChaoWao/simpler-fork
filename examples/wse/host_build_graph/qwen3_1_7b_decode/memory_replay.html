@@ -187,6 +187,8 @@ for (const label of focus) {
 }
 const firstEarlyKey = rows.findIndex(row => categories[row[3]] === 'KV read' && row[12]?.[2]?.[4]);
 if (firstEarlyKey >= 0) jump.add(new Option('K prefix prefetch', firstEarlyKey + 1));
+const firstKeyWhileRmsPending = rows.findIndex(row => categories[row[3]] === 'KV read' && row[12]?.[2]?.[7] > 0);
+if (firstKeyWhileRmsPending >= 0) jump.add(new Option('K prefetch while waiting for RMS', firstKeyWhileRmsPending + 1));
 const firstEarlyValue = rows.findIndex(row => categories[row[3]] === 'KV read' && row[12]?.[2]?.[5]);
 if (firstEarlyValue >= 0) jump.add(new Option('V prefix prefetch', firstEarlyValue + 1));
 const firstProducerSlice = rows.findIndex(row => categories[row[3]] === 'FFN input gather' && row[12]?.[2] === 'producer');
@@ -278,10 +280,12 @@ function rowDetails(record) {
     if (columns) result.push(['Embedding columns', columns.map(([first, stop]) => '[' + first + ', ' + stop + ')').join(' · ')]);
   }
   if (categories[type] === 'KV read' && semantic?.[2]) {
-    const [operand, prefetched, early, tokens, beforeQueries, beforeScores] = semantic[2];
+    const [operand, prefetched, early, tokens, beforeQueries, beforeScores, beforeCarryWait, beforeHiddenRms] = semantic[2];
     result.push(['KV operand', operand]);
     if (tokens) result.push(['Token positions', '[' + tokens[0] + ', ' + tokens[1] + ')']);
-    if (beforeQueries) result.push(['Prefetch', 'Read before both queries were ready']);
+    if (beforeHiddenRms) result.push(['RMS overlap', format.format(beforeHiddenRms / 1000) + ' µs before scale publication']);
+    else if (beforeCarryWait) result.push(['Prefetch', 'Read before QKV carry acquire']);
+    else if (beforeQueries) result.push(['Prefetch', 'Read before both queries were ready']);
     if (prefetched) {
       const timing = beforeScores ? 'Started before all scores were ready' :
         early ? 'Started before softmax was ready' : 'Before softmax acquire';
