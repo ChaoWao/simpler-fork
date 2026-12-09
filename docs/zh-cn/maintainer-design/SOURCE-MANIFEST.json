@@ -1,5 +1,5 @@
 {
-  "published": "2026-11-14",
+  "published": "2026-12-09",
   "branch_base": "11eb5d2c9ef8fe5a484a3d7c686d408ae5ff3e3b",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
@@ -202,6 +202,19 @@
       "path": "review/pr-2714.md",
       "source_sha256": "c80dd7b42b502bb792f31e7b69869bc2b629515c55e59b4dea9d4fd1917792eb",
       "published_sha256": "0d37f9f481cb03116bacb6568bd14f9d6331bb763898f477111daff4a8662821"
+    },
+    {
+      "path": "communication-architecture.zh.html",
+      "source_sha256": "2eda8d057d7c073ca8ff2078b9dfb699f8ceb48a645f2cfe368f62c1e23eae77",
+      "published_sha256": "2eda8d057d7c073ca8ff2078b9dfb699f8ceb48a645f2cfe368f62c1e23eae77",
+      "source_baseline": "d805d5a6721b32ab4cec6be075fd8fa567415fd1",
+      "observed_on": "2026-12-09",
+      "hardware_retested": false,
+      "local_board_guard_summary": {
+        "passed": 11,
+        "total": 16,
+        "pre_existing_failures": 5
+      }
     }
   ],
   "omitted_local_references": [

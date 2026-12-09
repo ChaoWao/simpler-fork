@@ -1,9 +1,10 @@
 # simpler 核心设计快照
 
-发布日期：2026-11-14。当前 roadmap 仅维护 Worker L3+ 四方向：#2721 公共基础、#2722 通信与后端、#2723 L2 常驻执行、#2724 多级多机部署。当前进展、依赖与历史记录统一由 roadmap 提供；来源观察仍为 2026-11-13，main 基线 `3bcaf8d4ff86fa9d47a192d31c7fd7cb9221bc47`。
+通信架构讨论稿日期为 2026-12-09，硬件结论引用既有验证。本次未重跑硬件。同期本地看板守卫 11/16 通过，5 项为已有失败。其余材料沿用 2026-11-14 快照。当前 roadmap 仅维护 Worker L3+ 四方向：#2721 公共基础、#2722 通信与后端、#2723 L2 常驻执行、#2724 多级多机部署。当前进展、依赖与历史记录统一由 roadmap 提供；来源观察仍为 2026-11-13，main 基线 `3bcaf8d4ff86fa9d47a192d31c7fd7cb9221bc47`。
 
 ## 阅读入口
 
+- [通信架构讨论稿](communication-architecture.zh.html) 包含平台拓扑、按链路划分的任务，以及各组件的访问和触发关系。
 - [当前进展、下一步与依赖图](roadmap.html)：四方向总览、L3+、Host DDR、合同细化与责任树直接在同页交互；历史阶段和判断记录折叠阅读。
 - [目标与验收索引](work-items.md) · [来源清单](goal-sources.json) · [覆盖口径](goal-coverage.md)。
 - [L3+ 设计原则](l3plus-design.md) · [公共用户面](worker-memory-model/user-surface.md) · [退休合同](worker-memory-model/access-retirement-contract.md)。
@@ -34,6 +35,7 @@
 
 ## 全部材料
 
+- [communication-architecture.zh.html](communication-architecture.zh.html)
 - [cpu-npu-shared-memory.md](cpu-npu-shared-memory.md)
 - [cpu-npu-shared-memory/domain-member-vs-attachment.md](cpu-npu-shared-memory/domain-member-vs-attachment.md)
 - [cpu-npu-shared-memory/domain-membership.md](cpu-npu-shared-memory/domain-membership.md)

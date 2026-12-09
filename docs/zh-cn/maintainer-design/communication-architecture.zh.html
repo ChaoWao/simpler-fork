@@ -1,0 +1,878 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>通信架构与访问能力 · Simpler</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #152f38; --muted: #536974; --line: #cfdedf; --paper: #fff;
+  --blue: #154f94; --navy: #153b55; --green: #087563; --light: #edf5f7;
+  font: 16px/1.5 Inter, "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  color: var(--ink); background: #f3f7f8;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+header { background: #12343e; color: #eefbfe; }
+.wrap { width: min(1660px, 100%); padding-inline: clamp(16px,2.4vw,36px); margin: auto; }
+header .wrap { min-height: 56px; display: flex; align-items: center; gap: 15px; }
+.brand { font: 700 22px/1.1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: -.07em; }
+.breadcrumb { border-left: 1px solid #6d878b; padding-left: 15px; color: #c6dbde; font-size: .87rem; }
+a { color: #145993; text-underline-offset: .24em; }
+a:hover { text-decoration: underline; }
+button { font: inherit; cursor: pointer; }
+button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 3px solid #1c7bb0; outline-offset: 3px; }
+main { padding-block: clamp(16px,2vw,28px) 30px; }
+h1, h2, h3, p, figure { margin: 0; }
+h1 { font-size: clamp(1.85rem, 3vw, 2.25rem); line-height: 1.15; letter-spacing: -.035em; }
+.lead { color: var(--muted); margin-block: 6px 14px; }
+.models { display: grid; grid-template-columns: repeat(3,1fr); gap: 10px; margin-bottom: 12px; }
+.model { border: 1px solid #cbd9db; border-radius: 10px; background: var(--paper); color: var(--ink);
+  display: flex; align-items: center; text-align: left; gap: 13px; padding: 7px 13px; min-height: 58px; }
+.model:hover { border-color: #719aa5; }
+.model[aria-pressed=true] { background: #e9f3fb; border-color: #286496; box-shadow: inset 0 0 0 1px #286496; }
+.model strong { display: block; font: 650 1.3rem/1.25 "IBM Plex Mono", ui-monospace, monospace; }
+.model .sub { display: block; margin-top: 3px; font-size: .9rem; color: #455f6e; }
+.mini { flex: 0 0 42px; display: grid; place-items: center; color: #467781; background: #edf4f4; border-radius: 7px; height: 42px; }
+.model[aria-pressed=true] .mini { color: #1d5686; background: #d8eaf7; }
+.mini svg { width: 38px; height: 38px; }
+figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12px; overflow: hidden; box-shadow: 0 3px 12px #163b4a09; }
+.bar { padding: 12px clamp(14px,2vw,22px) 9px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.bar h2 { font-size: clamp(1.2rem,2.4vw,1.62rem); line-height: 1.3; letter-spacing: -.025em; }
+.bar p { font-size: .875rem; color: var(--muted); margin-top: 3px; }
+.cpu { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+.control-label { font-size: .87rem; color: var(--muted); }
+.switch { display: inline-flex; gap: 3px; background: #edf3f3; border: 1px solid #d1dee0; border-radius: 7px; padding: 3px; }
+.switch button { border: 0; border-radius: 4px; padding: 5px 12px; color: #435d65; background: transparent; font-size: .875rem; }
+.switch button[aria-pressed=true] { color: #fff; background: #176352; }
+.route-bar { padding: 0 clamp(14px,2vw,22px) 11px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.routes { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.routes button { display: inline-flex; align-items: center; gap: .45em; padding: 4px 10px; border: 1px solid var(--line); border-radius: 14px; background: white; font-size: .875rem; color: var(--ink); }
+.routes button:not([data-path=all])::before { content: ""; width: 16px; border-top: 3px solid var(--route-color); border-radius: 2px; }
+.routes [data-path=host] { --route-color: #087563; }
+.routes [data-path=within] { --route-color: #2469a6; }
+.routes [data-path=prPcie] { --route-color: #a54e1f; }
+.routes [data-path=xgmi], .routes [data-path=hccs] { --route-color: #59667b; }
+.routes [data-path=pair] { --route-color: #a94a16; }
+.routes [data-path=withinSwitch], .routes [data-path=su] { --route-color: #916213; }
+.routes [data-path=crossRack] { --route-color: #a13f55; }
+.routes [data-path=so] { --route-color: #7a4296; }
+.routes [data-path=storage] { --route-color: #176c7c; }
+.routes button:hover { border-color: #678ba6; }
+.routes button[aria-pressed=true] { border-color: var(--route-color, #1e4767); box-shadow: inset 0 0 0 1px var(--route-color, #1e4767); font-weight: 650; }
+.routes [data-path=all][aria-pressed=true] { color: #fff; background: #1e4767; }
+.plot { overflow-x: auto; border-block: 1px solid #d8e3e4; background-color: #f6f9fb;
+  background-image: radial-gradient(circle, #cbd8df 1px, transparent 1px); background-size: 18px 18px; }
+#drawing { width: 100%; min-width: 1300px; display: block; }
+#drawing [data-focus] { cursor: pointer; }
+#drawing .is-muted { opacity: .26; }
+#drawing .is-muted .is-muted { opacity: 1; }
+.swipe { display: none; padding: 5px 14px; margin: 0; color: var(--muted); font-size: .82rem; }
+.details { display: flex; }
+.detail { flex: 1; min-width: 0; padding: 18px clamp(14px,2.2vw,26px) 20px; }
+.detail + .detail { border-left: 1px solid #dce6e7; }
+.detail h3 { font-size: .85rem; font-weight: 600; color: #536d75; display: flex; align-items: center; gap: 7px; }
+.detail h3::before { content: ""; width: 3px; height: 14px; border-radius: 2px; background: #356c9d; }
+.detail + .detail h3::before { background: #347d70; }
+.detail strong { display: block; font-size: 1.04rem; margin-block: 7px 5px; }
+.detail p { color: #405761; font-size: .94rem; line-height: 1.65; }
+.detail h3 + p { margin-top: 7px; }
+.reference { display: inline-block; margin: 6px 14px 0 0; font-size: .87rem; }
+@media(min-width:1120px) {
+  .page-head { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 14px; }
+  .page-head .lead { margin-bottom: 0; }
+  .models { width: min(47%,660px); margin-bottom: 0; }
+}
+@media(max-width:720px) {
+  .wrap { padding-inline: 14px; } .models { gap: 6px; }
+  .model { padding: 10px 8px; gap: 7px; } .mini { display: none; }
+  .model strong { font-size: 1.1rem; } .model .sub { font-size: .8rem; }
+  .bar { padding-block: 13px 10px; }
+  .route-bar { row-gap: 5px; } .details { display: block; }
+  .detail { padding-block: 13px; } .detail + .detail { border-left: 0; border-top: 1px solid #dce6e7; }
+}
+@media(max-width:420px) { .breadcrumb { display: none; } }
+@media(max-width:1370px) { .swipe { display: block; } }
+
+:root { --chapter-offset: 72px; }
+.chapter-nav { position: sticky; z-index: 5; top: 0; background: #fff; border-bottom: 1px solid var(--line); }
+.chapter-nav .wrap { display: flex; align-items: center; gap: clamp(12px,4vw,55px); min-height: 46px; }
+.chapter-nav a { padding: 10px 0; color: #174e51; text-decoration: none; font-weight: 650; white-space: nowrap; }
+.chapter-nav a:hover, .localnav a:hover { text-decoration: underline; }
+.guide-title { margin: 4px 0 1.6rem; }
+.guide-title p { margin-top: .5rem; color: var(--muted); font-size: .92rem; }
+.guide-title span { display: inline-block; }
+.chapter { margin: 0 0 2rem; }
+.chapter + .chapter { padding-top: 2rem; border-top: 2px solid #b4cacc; }
+.chapter :is(h2,h3,h4)[id], .chapter[id], .sec-no[id] { scroll-margin-top: var(--chapter-offset); }
+.chapter > h2 { font-size: clamp(1.45rem,2.2vw,1.85rem); line-height: 1.3; margin: 0 0 .75rem; }
+.chapter > h3, .page-head h3 { font-size: clamp(1.08rem,1.6vw,1.35rem); margin: 1.6rem 0 .55rem; line-height: 1.4; }
+.page-head h3 { margin-top: 0; }
+.chapter > h4 { font-size: 1.05rem; margin: 1.1rem 0 .4rem; }
+.bar h4 { margin: 0; font-size: clamp(1.2rem,2.4vw,1.62rem); line-height: 1.3; }
+.sec-no { color: #36686a; font-variant-numeric: tabular-nums; padding-right: .24em; white-space: nowrap; }
+.chapter > p, .roles dd { max-width: 84ch; line-height: 1.75; }
+.chapter > p + p { margin-top: .34rem; }
+.chapter > p.refs { color: var(--muted); font-size: .9rem; margin: .38rem 0 .8rem; }
+.intro { margin-bottom: .8rem; color: #3e5961; }
+.table-scroll { background: #fff; overflow-x: auto; margin: .6rem 0; border: 1px solid var(--line); border-radius: 9px; }
+.table-scroll table { border: 0; border-collapse: collapse; width: 100%; text-align: left; line-height: 1.55; }
+.table-scroll caption { padding: .57rem .8rem; font-size: .89rem; color: var(--muted); text-align: left; }
+.table-scroll td, .table-scroll th { padding: .62rem .8rem; border-top: 1px solid #dce7e6; vertical-align: top; }
+.table-scroll thead { color: #244b52; background: #e9f1f1; }
+.table-scroll th[scope=row] { font-weight: 590; }
+.table-scroll .sec-no { display: inline-block; }
+#ch1 .table-scroll table { min-width: 640px; }
+#ch2 .table-scroll table:has(th:nth-child(4)) { min-width: 710px; }
+#ch2 .table-scroll table:has(th:nth-child(4)) th:first-child { width: 21%; }
+#ch2 .table-scroll table:has(th:nth-child(4)) td:nth-child(2) { width: 16%; }
+#ch2 .table-scroll table:has(th:nth-child(4)) td:nth-child(3) { width: 20%; }
+#ch2 .table-scroll table:not(:has(th:nth-child(4))) th:first-child { width: 25%; }
+.localnav { display: flex; flex-wrap: wrap; column-gap: 1.25rem; row-gap: .35rem; padding: .65rem 0; max-width: 82rem; }
+.localnav a { font-size: .93rem; text-decoration: underline; }
+.roles { margin: .55rem 0; display: grid; grid-template-columns: 8.2rem 1fr; background: #fff; border-left: 3px solid #89b3a7; }
+.roles dt, .roles dd { padding: .45rem .85rem; }
+.roles dt { font-weight: 630; color: #27574d; }
+.roles dd { margin: 0; }
+@media (max-width: 600px) {
+  .chapter-nav .wrap { justify-content: space-between; gap: .3rem; }
+  .chapter-nav a { font-size: .8rem; }
+  .roles { grid-template-columns: 1fr; }
+  .roles dt { padding-bottom: 0; }
+  .roles dd { padding-top: .12rem; }
+  .table-scroll td, .table-scroll th { padding: .52rem .6rem; }
+}
+@media print {
+  .chapter-nav,.localnav,.swipe { display: none; }
+  .chapter { break-before: page; }
+  .chapter:first-of-type { break-before: auto; }
+  .plot, .table-scroll { overflow: visible; }
+  #drawing, #ch1 .table-scroll table, #ch2 .table-scroll table { min-width: 0; }
+}
+
+</style>
+</head>
+<body>
+<header><div class="wrap"><span class="brand">simpler</span><span class="breadcrumb">通信架构</span></div></header>
+<nav class="chapter-nav" aria-label="章节"><div class="wrap"><a href="#ch1">第一章　物理架构</a><a href="#ch2">第二章　功能视角</a><a href="#ch3">第三章　组件视角</a></div></nav>
+<main class="wrap"><div class="guide-title"><h1>通信架构与访问能力</h1><p>第一版讨论稿 · 2026-12-09　<span>simpler 实现基线 <code>d805d5a6</code></span></p></div><section id="ch1" class="chapter"><h2>第一章　平台与物理互联架构</h2>
+  <div class="page-head">
+    <div>
+      <h3 id="s1-1"><span class="sec-no">1.1</span> 机型互联拓扑</h3>
+      <p class="lead">点击图例、设备或连线高亮一条路径，再点一次恢复全图。</p>
+    </div>
+    <div class="models" role="group" aria-label="机型">
+      <button class="model" data-model="A2" aria-pressed="false"><span class="mini" aria-hidden="true"></span><span><strong>A2</strong><span class="sub">HCCS 全互联</span></span></button>
+      <button class="model" data-model="A3" aria-pressed="true"><span class="mini" aria-hidden="true"></span><span><strong>A3</strong><span class="sub">HCCS 交换互联</span></span></button>
+      <button class="model" data-model="A5" aria-pressed="false"><span class="mini" aria-hidden="true"></span><span><strong>A5</strong><span class="sub">PR / DT</span></span></button>
+    </div>
+  </div>
+  <figure aria-labelledby="model-title">
+    <div class="bar">
+      <div><h4 id="model-title">A3 双机拓扑</h4><p id="scale"></p></div>
+      <div class="cpu"><span class="control-label" id="cpu-label">两机 Host CPU</span>
+        <div class="switch" role="group" aria-labelledby="cpu-label">
+          <button data-cpu="x86" aria-pressed="true">x86</button><button data-cpu="鲲鹏" aria-pressed="false">鲲鹏</button>
+        </div>
+      </div>
+    </div>
+    <div class="route-bar"><span class="control-label" id="route-label">高亮路径</span><div id="routes" class="routes" role="group" aria-labelledby="route-label"></div></div>
+    <div class="plot" tabindex="0" role="region" aria-label="双机拓扑图，小屏幕可横向滚动">
+      <svg id="drawing" viewBox="0 0 1440 760" role="img" aria-label="双机物理拓扑"></svg>
+    </div>
+    <p class="swipe">左右滑动查看双机全图</p>
+    <figcaption class="details" aria-live="polite" aria-atomic="true">
+      <div class="detail"><h3>物理拓扑</h3><strong id="path-title"></strong><p id="physical"></p><div id="references"></div></div>
+      <div class="detail" id="topology-note" hidden><h3>拓扑补充</h3><p id="note-text"></p></div>
+    </figcaption>
+  </figure>
+  <noscript>请启用 JavaScript 以查看和切换机型拓扑。</noscript>
+<h3 id="s1-2"><span class="sec-no">1.2</span> 平台链路表</h3><p>“有”表示当前配置具备；“暂无”表示可配置、当前样机未配置；“无”表示该平台不支持；“—”表示该跨组场景不适用。协议名称直接表示当前接入方式。点击链路可查看对应功能。</p><div class="table-scroll" tabindex="0" role="region" aria-label="四套八卡配置的物理连接"><table><caption>四套八卡配置的物理连接</caption><thead><tr><th scope="col">物理链路</th><th scope="col">A2 八卡</th><th scope="col">A3 八卡</th><th scope="col">A5 950PR · x86</th><th scope="col">A5 950DT · 鲲鹏</th></tr></thead><tbody><tr><th scope="row"><a href="#s2-1">Host ↔ 本机 Device</a></th><td>PCIe</td><td>x86 用 PCIe，鲲鹏用 HCCS</td><td>PCIe</td><td>UB</td></tr><tr><th scope="row"><a href="#s2-2">机内 Device Full Mesh 直连</a></th><td>8 卡 HCCS</td><td>无</td><td>每组 4 卡 UB，两组</td><td>8 卡 UB</td></tr><tr><th scope="row"><a href="#s2-3">机内 Device 交换通路</a></th><td>暂无</td><td>有，HCCS</td><td>暂无</td><td>有，UB</td></tr><tr><th scope="row"><a href="#s2-4">机内 Device 跨组绕 Host</a></th><td>—</td><td>—</td><td>有，组间走 Host 侧 PCIe</td><td>—</td></tr><tr><th scope="row"><a href="#s2-5">跨机 Device SU</a></th><td>暂无</td><td>有</td><td>无</td><td>有</td></tr><tr><th scope="row"><a href="#s2-6">跨机 Device SO（RoCE）</a></th><td>暂无</td><td>有</td><td>暂无</td><td>暂无</td></tr><tr><th scope="row"><a href="#s2-7">Host ↔ Host 专用 RoCE</a></th><td>有</td><td>有</td><td>暂无</td><td>暂无</td></tr></tbody></table></div></section>
+<section class="chapter" id="ch2"><h2>第二章　功能视角</h2><p class="intro">按应用需要执行的任务查阅。每项先确定实际访问内存的组件 X，再确定直接触发该次访问的 Y。一次请求可以跨多个进程。</p><nav class="localnav" aria-label="按物理链路查找"><a href="#s2-1">2.1 Host ↔ 本机 Device</a><a href="#s2-2">2.2 机内 Device Full Mesh 直连</a><a href="#s2-3">2.3 机内 Device 交换通路</a><a href="#s2-4">2.4 机内 Device 跨组绕 Host</a><a href="#s2-5">2.5 跨机 Device SU</a><a href="#s2-6">2.6 跨机 Device SO（RoCE）</a><a href="#s2-7">2.7 Host ↔ Host 专用 RoCE</a></nav><h3 id="s2-1"><span class="sec-no">2.1</span> Host ↔ 本机 Device</h3><p>同一张卡上，GM 指 Device 的全局内存，本章关注其中的 HBM；Host DDR 是 CPU 侧内存。§2.1.1–3 固定同一块 GM，分别考察持卡 Host 进程（通常是 L2）和同机另一 Host 进程（例如 L3）能否亲自发起访问。</p><h4 id="s2-1-1"><span class="sec-no">2.1.1</span> CPU 对 Device GM 直接读写</h4><p class="xline">执行访问的 X · <a href="#s3-1">Host CPU 的 LD/ST 单元</a></p><div class="table-scroll" tabindex="0" role="region" aria-label="CPU 对 Device GM 直接读写"><table><caption>CPU 对 Device GM 直接读写</caption><thead><tr><th scope="col">直接触发者 Y</th><th scope="col">访问方式与现有证据</th></tr></thead><tbody><tr><th scope="row">持卡 Host 进程（L2）</th><td>在自己的地址空间建立 Host 映射，通过返回的 CPU 地址执行 load/store。simpler 的 A2/A3 后端有这条映射路径。</td></tr><tr><th scope="row">同机其他 Host 进程（如 L3）</th><td>L3 需要一份属于自己、可由 CPU 解引用的映射。simpler 的普通 Device Buffer 在 L3 没有这种视图。L2 得到的指针在 L3 不能直接使用。</td></tr></tbody></table></div><p class="refs"><a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/src/a2a3/platform/onboard/host/device_runner.cpp#L1373-L1396">A2/A3 的 Host 地址映射</a> · <a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/python/simpler/buffer.py#L1209-L1224">Worker 端点契约</a></p><h4 id="s2-1-2"><span class="sec-no">2.1.2</span> Host 提交 Runtime 拷贝</h4><p class="xline">执行访问的 X · Runtime 为本次拷贝选择的引擎</p><div class="table-scroll" tabindex="0" role="region" aria-label="Host 提交 Runtime 拷贝"><table><caption>Host 提交 Runtime 拷贝</caption><thead><tr><th scope="col">直接触发者 Y</th><th scope="col">访问方式与现有证据</th></tr></thead><tbody><tr><th scope="row">持卡 Host 进程（L2）</th><td>调用 aclrtMemcpy 或异步版本。读 GM 用 D2H，写 GM 用 H2D。simpler 的 L3.copy_from / copy_to 把请求交给 L2，直接调用 Runtime 的进程仍是 L2。</td></tr><tr><th scope="row">同机其他 Host 进程（如 L3）</th><td>L3 若自行提交，需要在自己的设备上下文导入可共享的分配。CANN 同卡双进程样例验证了第二个进程自行 D2H。该样例的验收范围是读回；普通 L3 Worker 的委托拷贝另列在上一行。</td></tr></tbody></table></div><p class="refs"><a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/python/simpler/worker.py#L3775-L3787">L2 执行拷贝</a> · <a href="https://github.com/hicann/runtime/blob/master/example/1_basic_features/memory/8_physical_memory_sharing_withoutpid/README.md#L47-L81">CANN 同卡双进程样例</a></p><h4 id="s2-1-3"><span class="sec-no">2.1.3</span> 鲲鹏 Host 侧 URMA 异步访问 GM</h4><p class="xline">执行访问的 X · <a href="#s3-5">鲲鹏 Host 侧 URMA 引擎</a></p><div class="table-scroll" tabindex="0" role="region" aria-label="鲲鹏 Host 侧 URMA 异步访问 GM"><table><caption>鲲鹏 Host 侧 URMA 异步访问 GM</caption><thead><tr><th scope="col">直接触发者 Y</th><th scope="col">访问方式与现有证据</th></tr></thead><tbody><tr><th scope="row">持卡 Host 进程（L2）</th><td>A5＋鲲鹏以 UB 接入时，可按 URMA 的队列和内存段描述异步操作。本项验收需分别记录 Host 发起 GET 和 PUT 的结果。</td></tr><tr><th scope="row">同机其他 Host 进程（如 L3）</th><td>要记录为 L3 直接触发，需由 L3 取得可提交的队列、可访问该 GM 的段及权限，并自行提交和确认完成。已有 simpler 950DT 读 Host DDR 的记录属于反向任务 <a href="#s2-1-7">§2.1.7</a>。</td></tr></tbody></table></div><p class="refs"><a href="https://www.hikunpeng.com/cn/compute/superpod">鲲鹏 UB 访存语义</a> · <a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/docs/a5-host-comm-domain.md#L14-L43">A5 Host 窗口与实测范围</a></p><h4>Device 侧各组件访问 Host DDR</h4><div class="table-scroll" tabindex="0" role="region" aria-label="按执行访存的 X 展开"><table><caption>按执行访存的 X 展开</caption><thead><tr><th scope="col">功能</th><th scope="col">执行访问的 X</th><th scope="col">直接触发者 Y</th><th scope="col">访问方式与范围</th></tr></thead><tbody><tr><th scope="row"><span id="s2-1-4" class="sec-no">2.1.4</span> AICPU 直接访问 Host DDR</th><td><a href="#s3-2">AICPU 的 LD/ST 单元</a></td><td>AICPU 代码</td><td>对已映入 AICPU 地址空间的 Host 页做标量读或写。需要单列机型、AICPU 映射和读写校验；现有 AIV 读写用例只覆盖 AIV。 <a href="https://github.com/hicann/runtime/blob/master/docs/zh/api_ref/11-02_host_memory_management.md#aclrthostmemmapcapabilities">CANN 按引擎查询 Host 映射能力</a></td></tr><tr><th scope="row"><span id="s2-1-5" class="sec-no">2.1.5</span> AICore 直接搬运 Host DDR</th><td><a href="#s3-3">AICore 的 MTE</a></td><td>AICore（AIV）代码</td><td>使用本 Device 的映射地址。MTE2 读 Host 页，MTE3 可将结果写回。A5 本卡示例在 Host 检查写入值和周围字节；跨 rank 的 Host 窗口另有读操作契约。 <a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/examples/a5/tensormap_and_ringbuffer/host_ddr_gather/README.md#L17-L66">本卡 Host DDR 读写用例</a> · <a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/docs/a5-host-comm-domain.md#L14-L43">A5 Host 窗口与实测范围</a></td></tr><tr><th scope="row"><span id="s2-1-6" class="sec-no">2.1.6</span> SDMA 读取 Host DDR</th><td><a href="#s3-4">SDMA</a></td><td>已有路径为 AIV 提交 GET</td><td>A3 有读 Host 窗口记录。950PR 上对 Host 页执行 SDMA GET 曾超时，同次 MTE 读 Host 页成功。 <a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/docs/comm-domain.md#L181-L196">A3 Host DDR 上板记录</a> · <a href="https://github.com/hw-native-sys/simpler/issues/3051#issuecomment-7233480147">950PR 跨组与 Host 页对照实测</a></td></tr><tr><th scope="row"><span id="s2-1-7" class="sec-no">2.1.7</span> Device 侧 URMA 访问 Host DDR</th><td><a href="#s3-5">Device 侧 URMA 引擎</a></td><td>950 支持 AICPU、AICore 提交；simpler 用例由 AIV 提交</td><td>950DT 已验证同机从注册的 Host DDR 拉到本卡 HBM，包括读其他 rank 的 Host 分片；950PR PCIe 上曾注册成功、传输 ACK 超时。该项结果只覆盖 GET。 <a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/docs/a5-host-comm-domain.md#L14-L43">A5 Host 窗口与实测范围</a></td></tr><tr><th scope="row"><span id="s2-1-8" class="sec-no">2.1.8</span> CCU 访问 Host DDR</th><td><a href="#s3-6">CCU</a></td><td>simpler 已有 Device 窗口路径由 AIV 触发</td><td>CCU 依赖地址、内存 token 和相应通道。simpler A5 域仅提供 Device 窗口，Host DDR 的硬件直达能力仍需对应的内存类型和读写证据。 <a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/docs/comm-domain.md#L730-L736">CCU 窗口契约</a></td></tr><tr><th scope="row"><span id="s2-1-9" class="sec-no">2.1.9</span> Device 网卡收发 Host DDR 缓冲区</th><td><a href="#s3-7">Device 侧 RoCE 网卡</a></td><td>由网卡后端定义，需记录实际提交者</td><td>本节只看网卡从本机 Host 页取数或把接收数据落入本机 Host 页。须核对该网卡给这些页注册的内存区，以及是否直接 DMA。HIXL 的 Host 收发数据验证了端到端传输，直达与中转需另有证据。 <a href="https://github.com/hicann/hixl/blob/master/benchmarks/performance_en.md">HIXL 收发方向与测量</a></td></tr></tbody></table></div><h3 id="s2-2"><span class="sec-no">2.2</span> 机内 Device Full Mesh 直连</h3><h4 id="s2-2-1"><span class="sec-no">2.2.1</span> 读写同一 Full Mesh 内的对端 HBM</h4><p>AICore/MTE 访问已映射窗口；在 950 UB 上还可以分别考察 AICPU LD/ST、URMA 和 CCU。</p><p>A5 PR 只将同一四卡组内列入本节。分别记录读与写、映射或注册方式，以及先后次序和完成条件。</p><p class="refs"><a href="https://public-download.obs.cn-east-2.myhuaweicloud.com/ascend/昇腾950%20NPU架构白皮书.pdf#page=30">950 架构白皮书 §4.6</a>　·　组件 <a href="#s3-2">§3.2</a>、<a href="#s3-3">§3.3</a>、<a href="#s3-5">§3.5</a>、<a href="#s3-6">§3.6</a></p><h3 id="s2-3"><span class="sec-no">2.3</span> 机内 Device 交换通路</h3><h4 id="s2-3-1"><span class="sec-no">2.3.1</span> 经机内交换访问对端 HBM</h4><p>A3 机内交换走 HCCS，950DT 机内交换走 UB。应用选定对端内存和访问方式，由硬件选路。</p><p>A3 超节点已有 MTE 和独立 DMA 访问 peer HBM 的资料。验收机内交换时，记录端点配对和实际路由依据，尤其是 DT 同时具备 Full Mesh 的情况。</p><p class="refs"><a href="https://arxiv.org/html/2508.02520v1#S2.SS2">CloudMatrix384 §2.2</a>　·　组件 <a href="#s3-3">§3.3</a>、<a href="#s3-4">§3.4</a>、<a href="#s3-5">§3.5</a>、<a href="#s3-6">§3.6</a></p><h3 id="s2-4"><span class="sec-no">2.4</span> 机内 Device 跨组绕 Host</h3><h4 id="s2-4-1"><span class="sec-no">2.4.1</span> 在两个四卡组之间读取 HBM</h4><p>950PR 的已验证组合为 AIV 触发 SDMA GET，经 Host 侧 PCIe，读取另一组的 HBM。</p><p>卡 0 与卡 4 双向 GET 成功。这里的 Host 指 PCIe 路由；该次传输的源和目的都在 Device HBM。PUT 需独立记录。</p><p class="refs"><a href="https://github.com/hw-native-sys/simpler/issues/3051#issuecomment-7233480147">950PR 跨组与 Host 页对照实测</a>　·　组件 <a href="#s3-3">§3.3</a>、<a href="#s3-4">§3.4</a></p><h3 id="s2-5"><span class="sec-no">2.5</span> 跨机 Device SU</h3><h4 id="s2-5-1"><span class="sec-no">2.5.1</span> 在 SU 域读取另一台机器的窗口</h4><p>A3 的双机用例由 AIV 发起对端 TLOAD，在本卡计算并回读校验结果。950DT 的 UB 同步访存、URMA、CCU 分别验收。</p><p>记录域内的两端、请求的引擎以及对端数据校验。跨机 SU 与机内交换保留各自验收项，具体交换机跳数由第一章说明。</p><p class="refs"><a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/examples/workers/l4/global_tload_mixed_l3/README.md#L3-L20">A3 双机窗口读取与校验</a> · <a href="https://public-download.obs.cn-east-2.myhuaweicloud.com/ascend/昇腾950%20NPU架构白皮书.pdf#page=30">950 架构白皮书 §4.6</a>　·　组件 <a href="#s3-2">§3.2</a>、<a href="#s3-3">§3.3</a>、<a href="#s3-5">§3.5</a>、<a href="#s3-6">§3.6</a></p><h3 id="s2-6"><span class="sec-no">2.6</span> 跨机 Device SO（RoCE）</h3><h4 id="s2-6-1"><span class="sec-no">2.6.1</span> 在 SO 上读写另一台机器的 Device 窗口</h4><p>RoCE 网卡执行传输。A3 有 Host 调用 HIXL、经 AICPU 执行并走 Device RoCE 的双机记录。另一条由 AIV 直接提交网卡队列。</p><p>后者已有同机双 rank 的 GET/PUT 记录；判定为跨机交付还需该发起路径自己的双机结果。网卡使用注册内存的地址和访问密钥。</p><p class="refs"><a href="https://github.com/hw-native-sys/simpler/pull/3482">A3 双机 HIXL 验证</a> · <a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/docs/comm-domain.md#L482-L520">A3 网卡提交与完成</a>　·　组件 <a href="#s3-2">§3.2</a>、<a href="#s3-3">§3.3</a>、<a href="#s3-7">§3.7</a></p><h3 id="s2-7"><span class="sec-no">2.7</span> Host ↔ Host 专用 RoCE</h3><h4 id="s2-7-1"><span class="sec-no">2.7.1</span> 在专用 RoCE 上读写另一台 Host 的注册内存</h4><p>Host 进程用 verbs 向本机 Host RDMA 网卡提交请求。网卡按操作读取或写入对端注册的缓冲区。</p><p>本项分别测试 RDMA READ 和 WRITE，明确 Host 网卡、Host DDR 端点与完成通知。普通 TCP 网络另属应用通信。</p><p class="refs"><a href="https://github.com/linux-rdma/rdma-core/blob/master/libibverbs/man/ibv_post_send.3">Host verbs 发送接口</a>　·　组件 <a href="#s3-1">§3.1</a>、<a href="#s3-7">§3.7</a></p></section>
+<section class="chapter" id="ch3"><h2>第三章　架构视角：以组件为中心</h2><p class="intro">对每个组件先问 X 实际能访问哪块内存、经过什么链路，再问谁是直接触发者 Y。Worker 的部署决定发起代码所在位置；Buffer 描述所用存储；可达的链路、映射或注册共同决定这次操作能否执行。</p><nav class="localnav" aria-label="按组件查找"><a href="#s3-1">3.1 Host CPU</a><a href="#s3-2">3.2 AICPU</a><a href="#s3-3">3.3 AICore / MTE</a><a href="#s3-4">3.4 SDMA</a><a href="#s3-5">3.5 URMA</a><a href="#s3-6">3.6 CCU</a><a href="#s3-7">3.7 RoCE 网卡</a></nav><h3 id="s3-1"><span class="sec-no">3.1</span> Host CPU</h3><dl class="roles"><dt>X 能访问什么</dt><dd>通过本进程可解引用的 Host 地址执行 LD/ST。目标可以是本进程的 DDR，或该平台已映射到本进程的 GM。</dd><dt>谁触发 X</dt><dd>CPU 指令由执行它的线程发起。记录进程与卡的关系：持卡 L2、管理它的 L3，或其他进程。Host 提交拷贝或 verbs 时，实际搬运交给相应引擎。</dd></dl><p class="refs">相关功能　<a href="#s2-1-1">§2.1.1</a>、<a href="#s2-1-2">§2.1.2</a>、<a href="#s2-7-1">§2.7.1</a></p><h3 id="s3-2"><span class="sec-no">3.2</span> AICPU</h3><dl class="roles"><dt>X 能访问什么</dt><dd>对其地址空间中可达的窗口执行 LD/ST。950 UB 提供对端同步访存；本机 Host DDR 须有覆盖该内存类型的 AICPU 映射。</dd><dt>谁触发 X</dt><dd>AICPU 执行自身访存指令时即为 X。在 URMA 或 RoCE 路径中可担任提交者，在一些 simpler 路径中负责回收完成项。</dd></dl><p class="refs">相关功能　<a href="#s2-1-4">§2.1.4</a>、<a href="#s2-5-1">§2.5.1</a>、<a href="#s2-6-1">§2.6.1</a></p><h3 id="s3-3"><span class="sec-no">3.3</span> AICore / MTE</h3><dl class="roles"><dt>X 能访问什么</dt><dd>MTE2 把映射区间读入核内缓冲区，MTE3 将核内结果写出。目标区间取决于具体平台和映射，覆盖本机 Host 页及部分对端 HBM 窗口。</dd><dt>谁触发 X</dt><dd>核内指令触发 MTE。AIV 也可以给独立的 SDMA、URMA、CCU 或网卡提请求；这些请求的搬运能力记录在对应组件下。</dd></dl><p class="refs">相关功能　<a href="#s2-1-5">§2.1.5</a>、<a href="#s2-2-1">§2.2.1</a>、<a href="#s2-3-1">§2.3.1</a></p><h3 id="s3-4"><span class="sec-no">3.4</span> SDMA</h3><dl class="roles"><dt>X 能访问什么</dt><dd>按传输描述访问源、目的区间。相同的 PCIe 路由上，Host 页与对端 HBM 可以得到不同的结果；GET 与 PUT 各自校验。</dd><dt>谁触发 X</dt><dd>已有 AIV 提交异步 GET 的实例。若改用 Host Runtime 或 AICPU 提交，应明确实际采用的引擎与完成路径。</dd></dl><p class="refs">相关功能　<a href="#s2-1-6">§2.1.6</a>、<a href="#s2-4-1">§2.4.1</a></p><h3 id="s3-5"><span class="sec-no">3.5</span> URMA</h3><dl class="roles"><dt>X 能访问什么</dt><dd>异步操作使用已注册的内存段和队列。鲲鹏 Host 侧与 950 Device 侧各有自己的提交端，段、访问权限和上下文跟随相应端点。</dd><dt>谁触发 X</dt><dd>950 Device 侧可由 AICPU、AICore 或 STARS 提交；鲲鹏 Host 侧由持有相应资源的进程提交。按 GET/PUT 和完成项分别验收。</dd></dl><p class="refs">相关功能　<a href="#s2-1-3">§2.1.3</a>、<a href="#s2-1-7">§2.1.7</a>、<a href="#s2-5-1">§2.5.1</a>　·　<a href="https://public-download.obs.cn-east-2.myhuaweicloud.com/ascend/昇腾950%20NPU架构白皮书.pdf#page=30">950 架构白皮书 §4.6</a></p><h3 id="s3-6"><span class="sec-no">3.6</span> CCU</h3><dl class="roles"><dt>X 能访问什么</dt><dd>CCU 执行预置的通信程序，使用窗口地址、token 和通道，可对节点间搬运、同步或归约进行编排。simpler 的原生窗口是 Device 内存。</dd><dt>谁触发 X</dt><dd>在 simpler 中 Host 启动 mission，AIV 给已启动的程序写入参数并触发，CCU 执行并发布完成，AICPU 确认完成后释放依赖。</dd></dl><p class="refs">相关功能　<a href="#s2-1-8">§2.1.8</a>、<a href="#s2-2-1">§2.2.1</a>、<a href="#s2-5-1">§2.5.1</a>　·　<a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/docs/design/ccu-native-abi.md#L267-L295">CCU 三事件协议</a></p><h3 id="s3-7"><span class="sec-no">3.7</span> RoCE 网卡</h3><dl class="roles"><dt>X 能访问什么</dt><dd>Device 侧网卡服务 Device SO；Host 侧网卡服务独立 Host RoCE。两种网卡分别登记哪些内存可注册、哪些能由本卡 DMA、对端如何寻址。</dd><dt>谁触发 X</dt><dd>Device 网卡路径可由 Host 经 AICPU 发起，也有 AIV 提交队列的实现。Host 网卡由 Host 程序通过 verbs 提交。触发者与收割完成队列的组件需分别记录。</dd></dl><p class="refs">相关功能　<a href="#s2-1-9">§2.1.9</a>、<a href="#s2-6-1">§2.6.1</a>、<a href="#s2-7-1">§2.7.1</a></p></section>
+</main>
+<script>
+function drawTopology(svg, { model, cpu }, hostLink, hostSwitchLink) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const hasOnboardNic = model !== 'A5';
+  const hasHccsSwitch = model === 'A3';
+  const isPr = model === 'A5' && cpu === 'x86';
+  const isDt = model === 'A5' && cpu === '鲲鹏';
+  const dualSocket = model === 'A5';
+  const socketRoute = isPr ? 'xgmi' : 'hccs';
+  const fabric = model === 'A5' ? 'UB' : 'HCCS';
+  const barHeight = 54, fullBarWidth = 1406;
+  const a3SuTop = 478, a3SoTop = 554;
+  const prSoTop = 392;
+  const dtL1Y = 438, dtNicY = 522;
+  const dtRackTop = 584, dtCrossRackTop = 660, dtSoTop = 736;
+  const usWidth = 156, usHeight = 44;
+  const soTop = isPr ? prSoTop : isDt ? dtSoTop : hasHccsSwitch ? a3SoTop : 465;
+  const viewHeight = soTop + barHeight + 17;
+  const cpuY = 109;
+  const cardTop = isPr ? 243 : hasOnboardNic ? 189 : 216;
+  const cardBottom = isPr ? 283 : hasHccsSwitch ? 279 : hasOnboardNic ? 251 : 260;
+  const cardHalfWidth = hasHccsSwitch ? 33 : 29;
+  const meshSize = isPr ? 4 : 8;
+  const meshArcDepth = (span) => 8 + span*17;
+  const dieOffsets = [-16, 16];
+  const nicHeight = 22;
+  const nicBottom = cardBottom - 6;
+  const switchY = 416;
+  const pcieSwitchY = 181, pcieSwitchWidth = 124, pcieSwitchHeight = 38;
+  const cpuWidth = isPr ? 88 : 152;
+  const panelWidth = isPr ? 666 : 608;
+  const machines = [
+    { x: 17, name: 'A', side: 1 },
+    { x: 1440-17-panelWidth, name: 'B', side: -1 }
+  ];
+  const colors = {
+    host: '#087563', within: '#2469a6', withinSwitch: '#916213', pair: '#a94a16',
+    su: '#916213', crossRack: '#a13f55', so: '#7a4296', storage: '#176c7c', prPcie: '#a54e1f', xgmi: '#59667b', hccs: '#59667b'
+  };
+  const paper = {
+    host: '#ebf8f3', within: '#eef5fd', withinSwitch: '#fff7de', pair: '#fcf1e8',
+    su: '#fff7de', crossRack: '#fff1f3', so: '#f6effa', storage: '#e9f5f6', prPcie: '#fcf1e8'
+  };
+
+  function el(parent, tag, attrs = {}, value) {
+    const element = document.createElementNS(ns, tag);
+    for (const [key, val] of Object.entries(attrs)) element.setAttribute(key, val);
+    if (value !== undefined) element.textContent = value;
+    parent.appendChild(element);
+    return element;
+  }
+  function txt(parent, x, y, content, cls, anchor = 'middle') {
+    return el(parent, 'text', {x, y, class: cls, 'text-anchor': anchor}, content);
+  }
+  function box(parent, x, y, width, height, radius, fill, stroke, extra = {}) {
+    return el(parent, 'rect', {
+      x, y, width, height, rx: radius, fill, stroke, 'stroke-width': 1.4, ...extra
+    });
+  }
+  function target(parent, focus, paths, title, attrs = {}) {
+    const group = el(parent, 'g', {
+      'data-focus': focus, 'data-paths': paths, 'aria-label': title, ...attrs
+    });
+    el(group, 'title', {}, title);
+    return group;
+  }
+  function node(parent, cx, cy, width, height, focus, paths, title, detail, attrs = {}) {
+    const group = target(parent, focus, paths, title + (detail ? ' · ' + detail : ''), attrs);
+    box(group, cx - width / 2, cy - height / 2, width, height, 8, paper[focus], colors[focus],
+      focus === 'so' && !hasHccsSwitch ? {'stroke-dasharray':'6 5'} : {});
+    txt(group, cx, detail ? cy - 1 : cy + 5, title, 'hw-node-title');
+    if (detail) txt(group, cx, cy + 16, detail, 'hw-node-note');
+    return group;
+  }
+  function edge(parent, d, focus, paths, title, attrs = {}, width = 1.65) {
+    const group = target(parent, focus, paths, title);
+    el(group, 'path', {d, fill:'none', stroke:'transparent', 'stroke-width':8, 'pointer-events':'stroke'});
+    return el(group, 'path', {
+      d, fill:'none', stroke:colors[focus], 'stroke-width':width,
+      'stroke-linecap':'round', 'stroke-linejoin':'round', 'pointer-events':'stroke',
+      ...(focus === 'so' && !hasHccsSwitch ? {'stroke-dasharray':'6 5'} : {}), ...attrs
+    });
+  }
+  function port(parent, cx, cy, focus, attrs = {}) {
+    el(parent, 'circle', {cx, cy, r:2.6, fill:colors[focus], stroke:'#fff', 'stroke-width':0.7, ...attrs});
+  }
+  function onboardNic(parent, cx, owner, index, inDie) {
+    const nic = target(parent,'so','so',owner + ' 的板载网卡（indie）',{'data-onboard-nic':index,'data-nic-owner':owner});
+    const width = inDie ? 28 : 40;
+    if (!inDie) el(nic,'line',{x1:cx,y1:nicBottom,x2:cx,y2:cardBottom,stroke:colors.so,'stroke-width':1.75});
+    box(nic,cx-width/2,nicBottom-nicHeight,width,nicHeight,3,paper.so,'#aa8abd');
+    const label = txt(nic,cx,nicBottom-7,'indie','hw-nic');
+    label.setAttribute('textLength', 25);
+    label.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+  }
+
+  svg.replaceChildren();
+  svg.setAttribute('viewBox', '0 0 1440 ' + viewHeight);
+  svg.setAttribute('aria-label', model + ' 双机 16 个 NPU 的物理拓扑，两台均采用 ' + cpu + ' Host');
+  el(svg,'title',{},model + ' 双机物理拓扑');
+  el(svg,'desc',{},'每台机器有 8 个 NPU，每个 NPU 表示一张物理卡。Host 通过 ' + hostLink + ' 接入每个 NPU。' +
+    (hostSwitchLink ? cpu + ' Host 还通过 ' + hostSwitchLink + ' 直连本机内侧 1520 交换机。' : '') +
+    (hasHccsSwitch ? '每个 die 通过 HCCS 接入本机内侧 1520，再经 SU 交换通路互联。每个 die 各有一块板载网卡，同一 NPU 的两块板载网卡共用一个 RoCE 口，全机 8 个 RoCE 口经外侧 1520 接入 SO 参数面的以太交换机。' :
+      model === 'A2' ? '同机的 NPU 通过 HCCS 两两互联。板载网卡提供 RoCE 端口。样机跨机 Device SO 暂无。' :
+      isPr ? 'A5 PR 每机 NPU 0–3 经 PCIe SW 0 接 CPU 0，NPU 4–7 经 PCIe SW 1 接 CPU 1。两台 PCIe 交换机直接互联，两颗 AMD EPYC 9575F 通过 xGMI 互联。组内四卡通过 UB 全互联。两个四卡组之间走 Host 侧 PCIe。样机暂无外接 SO 网卡。' :
+      'A5 DT 每机两颗鲲鹏 CPU 通过 HCCS 互联。八个 NPU 通过 UB 两两互联，并接入本机同一台 L1 US。柜内 SU 经 L2 US 互联，最多 64 卡。柜间 SU 由 L1 US 直连 L2 5808。外接 RoCE 网卡为可选配置，当前样机暂无设备侧 SO 链路。'));
+  el(svg, 'style', {}, `
+    .hw-all {font-family:inherit;fill:#20384b;}
+    .hw-machine-title {font-weight:720;font-size:20px;fill:#213b51;}
+    .hw-machine-count {font-weight:540;font-size:14px;fill:#526879;}
+    .hw-node-title {font-weight:675;font-size:16px;fill:#243b4b;}
+    .hw-node-note,.hw-note {font-size:12.5px;fill:#506775;}
+    .hw-mesh-caption {paint-order:stroke;stroke:#f5f9fe;stroke-width:4px;stroke-linejoin:round;}
+    .hw-card-title {font-weight:680;font-size:16px;fill:#275579;}
+    .hw-die {font-weight:600;font-size:11px;fill:#214e78;}
+    .hw-nic {font:600 12px Arial,sans-serif;fill:#693a84;}
+    .hw-path-label {font-size:14px;font-weight:650;fill:#953e14;paint-order:stroke;stroke:#fff;stroke-width:5px;stroke-linejoin:round;}
+    .hw-all text {user-select:none;}
+  `);
+  const main = el(svg, 'g', {class:'hw-all'});
+  const panels = el(main, 'g');
+  const cables = el(main, 'g');
+  const hardware = el(main, 'g');
+  function networkBar(top, width, route, title, detail, attrs = {}) {
+    return node(hardware,720,top+barHeight/2,width,barHeight,route,route,title,detail,{'data-route':route,...attrs});
+  }
+  const soIngress = [];
+  const innerSwitch = [];
+  const outerSwitch = [];
+  const dtL1Paths = 'withinSwitch su crossRack';
+  const localCardPaths = hasHccsSwitch ? 'host within pair su so' : isPr ? 'host within prPcie so' : isDt ? 'host within ' + dtL1Paths : 'host within so';
+  const localFabricPaths = hasHccsSwitch ? 'within pair su' : 'within';
+  const hostPaths = hostSwitchLink ? 'host within' : 'host';
+
+  if (hasOnboardNic) {
+    node(hardware, 720, 32, 151, 43, 'storage','storage','x86 CPU 集群','3FS');
+    node(hardware, 720, cpuY, 147, 48, 'storage','storage','独立交换机','Host 存储网络');
+    edge(cables, 'M720 53.5 V85','storage','storage','独立交换机连接 x86 CPU 集群',{'data-link':'3FS'},2.5);
+  }
+  const dtRackSwitch = isDt && networkBar(dtRackTop,610,'su','柜内 SU 超平面','L2 US · 最多 64 卡',{'data-us-level':2});
+  const dtCrossRackSwitch = isDt && networkBar(dtCrossRackTop,720,'crossRack','柜间 SU 超平面','L2 5808 交换机');
+
+  for (const {x, name, side} of machines) {
+    const center = x + panelWidth / 2;
+    const panelTop = 13;
+    const panelBottom = isPr ? 366 : hasHccsSwitch ? 455 : hasOnboardNic ? 427 : dtNicY + 38;
+    box(panels, x, panelTop, panelWidth, panelBottom-panelTop, 13, '#fcfdff', '#c6d3dd');
+    el(panels,'line',{x1:x+15,y1:62,x2:x+panelWidth-15,y2:62,stroke:'#dce5ec'});
+    txt(panels, x + 20, panelTop+32,'机器 ' + name,'hw-machine-title','start');
+    const scale = hasHccsSwitch ? '8 个 NPU · 16 块板载网卡 · 8 个 RoCE 口' :
+      model === 'A2' ? '8 个 NPU · 8 块板载网卡 · 8 个 RoCE 口' :
+      isPr ? '950PR · 双路 x86 · 8 张 NPU' : '950DT · 八卡 UB 全互联 · 机内 UB 交换';
+    txt(panels,x+panelWidth-18,panelTop+30,scale,'hw-machine-count','end');
+
+    const localCables = el(cables,'g',{'data-machine-links':name});
+    const nodes = el(hardware,'g',{'data-machine':name});
+    const socketOffset = isPr ? 140 : 144;
+    const socketXs = dualSocket ? [center-socketOffset, center+socketOffset] : [center];
+    const cardXs = Array.from({length:8}, (_, i) => isPr
+      ? socketXs[Math.floor(i/4)] + (i%4 - 1.5)*64
+      : center + (i - 3.5)*72);
+    if (!hasHccsSwitch) {
+      // With level endpoints, a cubic reaches three quarters of its control-point depth.
+      const captionY = cardBottom + Math.ceil(meshArcDepth(meshSize-1)*0.75) + 13;
+      const top = cardTop - 8;
+      for (let first = 0; first < cardXs.length; first += meshSize) {
+        const last = first + meshSize - 1;
+        const title = name + ' 机 NPU ' + first + '–' + last + ' · ' + fabric + ' 全互联';
+        const group = target(panels,'within','within',title);
+        box(group,cardXs[first]-36,top,cardXs[last]-cardXs[first]+72,captionY+10-top,10,'#f5f9fe','#c6d8ea');
+        const caption = target(nodes,'within','within',title);
+        txt(caption,(cardXs[first]+cardXs[last])/2,captionY,(meshSize === 4 ? '四卡' : '八卡') + ' ' + fabric + ' 全互联','hw-note hw-mesh-caption');
+      }
+    }
+    const ports = cardXs.map((_, i) => (i - 3.5)*16);
+    const hostCpus = socketXs.map((cx, socket) => {
+      const title = (isPr ? 'CPU' : cpu + ' CPU') + (dualSocket ? ' ' + socket : '');
+      const detail = isPr ? 'NUMA ' + socket : 'Host 接入 · ' + hostLink;
+      const attrs = {'data-host-cpu':name};
+      if (dualSocket) attrs['data-socket'] = socket;
+      const cpuPaths = dualSocket ? 'host ' + socketRoute : hostPaths + ' storage';
+      return node(nodes,cx,cpuY,cpuWidth,50,'host',cpuPaths,title,detail,attrs);
+    });
+    if (dualSocket) {
+      const [left,right] = socketXs;
+      const link = isPr ? 'xGMI' : 'HCCS';
+      const title = name + ' 机 CPU 0 与 CPU 1 通过 ' + link + ' 互联';
+      edge(localCables,'M' + (left+cpuWidth/2) + ' ' + cpuY + ' H' + (right-cpuWidth/2),
+        socketRoute,socketRoute,title,{'data-socket-interconnect':name,'data-link':link},2.4);
+      txt(target(nodes,socketRoute,socketRoute,title),center,cpuY-8,link,'hw-note');
+    }
+    if (isPr) {
+      const [left,right] = socketXs;
+      const peerTitle = name + ' 机 PCIe SW 0 与 PCIe SW 1 直接互联';
+      edge(localCables,`M${left+pcieSwitchWidth/2} ${pcieSwitchY} H${right-pcieSwitchWidth/2}`,
+        'prPcie','prPcie',peerTitle,{'data-switch-interconnect':name,'data-link':'PCIe'},2.4);
+      txt(target(nodes,'prPcie','prPcie',peerTitle),center,pcieSwitchY-7,'PCIe 直连','hw-note');
+      for (const [socket,cx] of socketXs.entries()) {
+        const switchName = 'PCIe SW ' + socket;
+        node(nodes,cx,pcieSwitchY,pcieSwitchWidth,pcieSwitchHeight,'prPcie','host prPcie so',switchName,'',{'data-pcie-switch':socket});
+        edge(localCables,`M${cx} ${cpuY+25} V${pcieSwitchY-pcieSwitchHeight/2}`,
+          'host','host',name + ' 机 CPU ' + socket + ' 连接 ' + switchName,{'data-cpu-uplink':socket,'data-link':'PCIe'},2);
+        const outward = socket === 0 ? -1 : 1;
+        const portX = cx + outward*pcieSwitchWidth/2;
+        const nicX = center + outward*272;
+        const nicWidth = 96;
+        const nicPortX = nicX - outward*nicWidth/2;
+        const portTitle = name + ' 机 ' + switchName + ' 的 NIC 口';
+        const nicPort = target(nodes,'so','so',portTitle,{'data-pr-nic-port':socket});
+        port(nicPort,portX,pcieSwitchY,'so');
+        txt(nicPort,(portX+nicPortX)/2 + outward*7,pcieSwitchY-26,'NIC 口','hw-note');
+        edge(localCables,`M${portX} ${pcieSwitchY} H${nicPortX}`,
+          'so','so',portTitle + ' 连接外接网卡',{'data-pr-nic-link':socket,'data-link':'PCIe'},1.8);
+        const nic = node(nodes,nicX,pcieSwitchY,nicWidth,42,'so','so','外接网卡','样机暂无',
+          {'data-a5-nic':socket});
+        port(nic,nicPortX,pcieSwitchY,'so');
+        const roceX = nicX + outward*12;
+        port(nic,roceX,pcieSwitchY+21,'so');
+        edge(localCables,`M${roceX} ${pcieSwitchY+21} V${prSoTop}`,'so','so',
+          name + ' 机 ' + switchName + ' 的可选外接网卡经 RoCE 接入 SO 参数面交换机',
+          {'data-a5-so-link':socket,'data-link':'RoCE'},1.8);
+        soIngress.push(roceX);
+      }
+    }
+
+    if (hasOnboardNic) {
+      const nicX = center + side * 192;
+      const nicWidth = 87;
+      node(nodes,nicX,cpuY,nicWidth,34,'storage','storage','Host 网卡','',{'data-host-nic':name});
+      edge(localCables,'M' + (center + side*cpuWidth/2) + ' ' + cpuY + ' H' + (nicX - side*nicWidth/2),
+        'storage','storage','机器 ' + name + ' 的 CPU 连接 Host 网卡',{'data-link':'Host NIC'},2);
+      const toX = 720 - side * 73.5;
+      edge(localCables,'M' + (nicX + side*nicWidth/2) + ' ' + cpuY + ' H' + toX,
+        'storage','storage','机器 ' + name + ' 的 Host 网卡经 RoCE 连接独立交换机',{'data-link':'RoCE'},2.35);
+      const wireLabel = target(panels, 'storage', 'storage', 'Host 网卡的 RoCE 链路');
+      txt(wireLabel, (nicX + side*nicWidth/2 + toX)/2, cpuY-6, 'RoCE', 'hw-note');
+    }
+
+    for (const [i,cx] of cardXs.entries()) {
+      const socket = Math.floor(i/4);
+      const startX = dualSocket ? socketXs[socket] + (i%4 - 1.5)*20 : socketXs[0] + ports[i];
+      const startY = isPr ? pcieSwitchY + pcieSwitchHeight/2 : cpuY + 25;
+      const hostName = isPr ? 'PCIe SW ' + socket : isDt ? 'CPU ' + socket : 'Host';
+      edge(localCables, 'M' + startX + ' ' + startY + ' L' + cx + ' ' + cardTop,
+        'host',isPr ? 'host prPcie so' : hostPaths, name + ' 机 ' + hostName + ' 通过 ' + (isPr ? 'PCIe 5.0 ×16' : hostLink) + ' 接入 NPU ' + i,
+        {'data-host-card':i,'data-link':hostLink});
+      const npu = name + ' 机 NPU ' + i;
+      const group = target(nodes, 'within', localCardPaths, npu,
+        {'data-card-index':i});
+      box(group,cx-cardHalfWidth,cardTop,cardHalfWidth*2,cardBottom-cardTop,6,paper.within,'#88a8ca');
+      const cardLabel = txt(group,cx,cardTop+(isPr?25:hasOnboardNic?22:28),'NPU ' + i,'hw-card-title');
+      if (!hasHccsSwitch) cardLabel.style.fontSize = '14px';
+      if (hasHccsSwitch) {
+        for (const [die,offset] of dieOffsets.entries()) {
+          const dieX = cx + offset;
+          const owner = npu + ' 的 die ' + die;
+          const chip = target(group,'within','within pair su so',owner,{'data-die':die});
+          const dieTop = cardTop+30;
+          box(chip,dieX-15,dieTop,30,cardBottom-dieTop,4,'#fff','#7ca1c4');
+          txt(chip,dieX,dieTop+18,'die ' + die,'hw-die');
+          onboardNic(chip,dieX,owner,die,true);
+          port(chip,dieX,cardBottom,'within',{'data-paths':localFabricPaths});
+        }
+      } else if (hasOnboardNic) {
+        onboardNic(group,cx,npu,0,false);
+      }
+    }
+
+    if (hasHccsSwitch) {
+      const innerX = center + side * 136;
+      const outerX = center - side * 136;
+      const switchWidth = 166, switchHeight = 48;
+      const top = switchY - switchHeight/2;
+      const inner = node(nodes,innerX,switchY,switchWidth,switchHeight,'within',
+        hostSwitchLink ? localFabricPaths + ' host' : localFabricPaths,
+        '内侧 1520 交换机',hostSwitchLink ? 'HCCS · 16 个 die + Host' : 'HCCS · 接入 16 个 die',{'data-hccs-access':name});
+      const outer = node(nodes,outerX,switchY,switchWidth,switchHeight,'so','so',
+        '外侧 1520 交换机','RoCE · 接入 8 个 NPU',{'data-roce-access':name});
+      innerSwitch.push(innerX);
+      outerSwitch.push(outerX);
+      const roceLinks = el(hardware,'g',{'data-roce-links':name});
+
+      if (hostSwitchLink) {
+        const fromX = center + side*(cpuWidth/2 - 10), fromY = cpuY + 25;
+        const toX = innerX + side*switchWidth/2, toY = switchY - 10;
+        const laneX = center + side*(panelWidth/2 - 9), laneY = cardTop - 5;
+        const bend = 12;
+        const slope = (laneY - fromY)/(laneX - fromX);
+        const title = name + ' 机鲲鹏 CPU 通过 ' + hostSwitchLink + ' 直连本机内侧 1520';
+        const wire = [
+          'M', fromX, fromY,
+          'L', laneX - side*bend, laneY - side*bend*slope,
+          'Q', laneX, laneY, laneX, laneY + bend,
+          'V', toY - bend,
+          'Q', laneX, toY, laneX - side*bend, toY,
+          'H', toX
+        ].join(' ');
+        edge(localCables,wire,'host',hostPaths,title,{'data-host-switch':name,'data-link':hostSwitchLink},2);
+        port(hostCpus[0],fromX,fromY,'host',{'data-paths':hostPaths});
+        port(inner,toX,toY,'host',{'data-paths':hostPaths});
+        const label = target(nodes,'host',hostPaths,title);
+        const labelX = laneX - side*52, labelY = laneY - side*52*slope - 7;
+        const caption = txt(label,labelX,labelY,hostSwitchLink + ' 直连','hw-note');
+        caption.setAttribute('transform','rotate(' + Math.atan(slope)*180/Math.PI + ' ' + labelX + ' ' + labelY + ')');
+      }
+
+      for (const [i,cx] of cardXs.entries()) {
+        for (const [die,offset] of dieOffsets.entries()) {
+          const ingress = innerX + (i*2 + die - 7.5)*9;
+          edge(localCables,'M' + (cx+offset) + ' ' + cardBottom + ' L' + ingress + ' ' + top,
+            'within',localFabricPaths,name + ' 机 NPU ' + i + ' 的 die ' + die + ' 通过 HCCS 连接内侧 1520',
+            {'data-card':i,'data-hccs-die':die,'data-link':'HCCS'});
+          port(inner,ingress,top,'within',{'data-paths':localFabricPaths});
+        }
+        const d = outerX + ports[i];
+        edge(roceLinks,'M' + cx + ' ' + (nicBottom-nicHeight/2) + ' V' + (cardBottom+10) + ' L' + d + ' ' + top,
+          'so','so', name + ' 机 NPU ' + i + ' 的共享 RoCE 口连接外侧 1520',
+          {'data-roce-card':i,'data-link':'RoCE'});
+        port(outer,d,top,'so');
+      }
+    } else {
+      for (let a = 0; a < cardXs.length; a++) {
+        const groupEnd = (Math.floor(a/meshSize)+1)*meshSize;
+        for (let b = a+1; b < groupEnd; b++) {
+          const span = b-a;
+          const peerOffset = (meshSize/2-span)*(meshSize === 4 ? 9 : 6);
+          const portShift = meshSize === 4 ? 0 : -3;
+          const from = cardXs[a] + portShift + peerOffset;
+          const to = cardXs[b] + portShift - peerOffset;
+          const depth = cardBottom + meshArcDepth(span);
+          const d = 'M' + from + ' ' + cardBottom + ' C' + from + ' ' + depth + ' ' + to + ' ' + depth + ' ' + to + ' ' + cardBottom;
+          edge(localCables,d,'within','within',name + ' 机 NPU ' + a + ' 与 NPU ' + b + ' 的 ' + fabric + ' 直连',
+            {'data-pair':a+'-'+b,'data-link':fabric},1.6);
+        }
+      }
+      if (model === 'A2') {
+        for (const [i,cx] of cardXs.entries()) {
+          edge(localCables,`M${cx} ${nicBottom} V${soTop}`,'so','so',
+            name + ' 机 NPU ' + i + ' 的板载端口可接入 SO，样机暂无此链路',{'data-roce-card':i,'data-link':'RoCE'},1.75);
+          soIngress.push(cx);
+        }
+      } else if (isDt) {
+        const top = dtL1Y - usHeight/2;
+        const bottom = dtL1Y + usHeight/2;
+        const l1X = center + side*64;
+        const l1 = node(nodes,l1X,dtL1Y,usWidth,usHeight,'withinSwitch',dtL1Paths,'L1 US','机内 UB 交换',{'data-us-level':1});
+        for (const [i,cx] of cardXs.entries()) {
+          const inletX = l1X + ports[i];
+          edge(localCables,`M${cx+18} ${cardBottom} V381 L${inletX} ${top-10} V${top}`,
+            'withinSwitch',dtL1Paths,name + ' 机 NPU ' + i + ' 连接本机 L1 US',{'data-us-card':i});
+          port(l1,inletX,top,'withinSwitch',{'data-paths':dtL1Paths});
+        }
+        const rackX = l1X + side*56;
+        const crossRackX = l1X + side*6;
+        edge(localCables,`M${rackX} ${bottom} V${dtRackTop}`,
+          'su','su',name + ' 机 L1 US 直连柜内 L2 US',{'data-us-uplink':name},2.6);
+        port(l1,rackX,bottom,'su',{'data-focus':'su','data-paths':'su'});
+        port(dtRackSwitch,rackX,dtRackTop,'su');
+        edge(localCables,`M${crossRackX} ${bottom} V${dtCrossRackTop}`,
+          'crossRack','crossRack',name + ' 机 L1 US 直连柜间 L2 5808',{'data-cross-rack-uplink':name},2.6);
+        port(l1,crossRackX,bottom,'crossRack',{'data-focus':'crossRack','data-paths':'crossRack'});
+        port(dtCrossRackSwitch,crossRackX,dtCrossRackTop,'crossRack');
+        const nicX = center - side * 160;
+        const nic = node(nodes,nicX,dtNicY,180,40,'so','so','外接 1825（可选）','样机暂无',
+          {'data-optional-so-nic':name});
+        port(nic,nicX,dtNicY+20,'so');
+        edge(localCables,`M${nicX} ${dtNicY+20} V${dtSoTop}`,'so','so',
+          name + ' 机可选的外接网卡经 RoCE 接入 SO',{'data-optional-so-link':name,'data-link':'RoCE'},1.8);
+        soIngress.push(nicX);
+      }
+    }
+  }
+
+  if (hasHccsSwitch) {
+    const [leftInner,rightInner] = innerSwitch;
+    edge(cables,'M' + (leftInner+83) + ' ' + switchY + ' H' + (rightInner-83), 'pair','pair',
+      '两机内侧 1520 直接连接',{'data-route':'pair','data-link':'1520 双机直连'},2.8);
+    const label = target(hardware,'pair','pair','双机直连');
+    txt(label,720,switchY-12,'双机直连','hw-path-label');
+
+    const su = networkBar(a3SuTop,650,'su','SU 超平面','跨机 HCCS 交换');
+    const so = networkBar(a3SoTop,fullBarWidth,'so','SO 参数面','以太交换机（RoCE）',{'data-so-network':model});
+    for (const [i, {name}] of machines.entries()) {
+      const suX = innerSwitch[i], soX = outerSwitch[i];
+      edge(cables,`M${suX} ${switchY+24} V${a3SuTop}`, 'su','su',
+        name + ' 机内侧交换机上联跨机 SU',{'data-su-uplink':name,'data-link':'SU'},2.7);
+      port(su,suX,a3SuTop,'su');
+      edge(cables,`M${soX} ${switchY+24} V${a3SoTop}`, 'so','so',
+        name + ' 机外侧 1520 经 RoCE 上联 SO 参数面的以太交换机',{'data-so-uplink':name,'data-link':'RoCE'},2.7);
+      port(so,soX,a3SoTop,'so');
+    }
+  } else {
+    const title = '跨机 Device SO（暂无）';
+    const detail = '虚线为可选 RoCE 通路';
+    const so = networkBar(soTop,fullBarWidth,'so',title,detail,{'data-so-network':model});
+    for (const cx of soIngress) port(so,cx,soTop,'so');
+  }
+}
+
+const affinityDoc = 'https://github.com/Ascend/mind-cluster/blob/master/docs/zh/scheduling/04_usage/03_basic_scheduling/01_affinity_scheduling/03_ascend_ai_processor_based_affinity.md';
+const references = {
+  a3Hardware: ['Atlas 800T A3 网络接口规格', 'https://e.huawei.com/cn/products/computing/ascend/atlas-800t-a3'],
+  kunpeng950: ['鲲鹏 950 处理器互联规格', 'https://www.hikunpeng.com/cn/compute/kunpeng950'],
+  xgmi: ['AMD EPYC 9005 双路 xGMI 互联（图 3-3）', 'https://www.amd.com/content/dam/amd/en/documents/epyc-technical-docs/user-guides/58462_amd-epyc-9005-tg-architecture-overview.pdf'],
+  prCard: ['Atlas 350 接口规格', 'https://www.hiascend.com/zh/hardware/accelerator-card'],
+  prMesh: ['八卡服务器的 4P mesh 配置', affinityDoc + '#L322-L335'],
+  dtMesh: ['Atlas 650E 八卡机内互联', affinityDoc + '#L354-L367'],
+  dtHardware: ['Atlas 950 硬件与 1825 网卡', 'https://support.huaweicloud.com/resmgmt-modelarts/resmgmt-a5_0002.html'],
+  dtFabric: ['Atlas 950 灵衢及参数面组网', 'https://support.huaweicloud.com/resmgmt-modelarts/resmgmt-a5_0003.html']
+};
+
+const storage = {
+  label: 'Host 间专用 RoCE',
+  title: '两机 Host 网卡经专用 RoCE 交换机互联',
+  physical: '两台机器的 Host 网卡通过独立的 RoCE 交换机通信。图中另画出这一网络上的存储节点。'
+};
+
+const machines = {
+  A2: {
+    hostLinks: { x86: 'PCIe', '鲲鹏': 'PCIe' },
+    scale: '每台 8 个 NPU（物理卡）· 每个 NPU 有 7 个 HCCS 口和 1 个 RoCE 口',
+    overview: {
+      title: '机内八卡 HCCS 全互联，当前跨机 Device SO 暂无',
+      physical: '每机 8 个 NPU 通过 HCCS 两两直连，板载 RoCE 端口支持 SO。两台 Host 另有专用 RoCE 网络。'
+    },
+    routes: {
+      within: {
+        label: '机内 HCCS', title: '八卡 HCCS 全互联',
+        physical: '每个 NPU 通过 7 个 HCCS 口分别直连其余 7 个 NPU，每台机器共 28 对链路。',
+        note: '每对 NPU 之间的 HCCS 链路均为全双工，带宽独立。'
+      },
+      so: {
+        label: '设备 SO（暂无）', title: 'A2 板载网卡提供 RoCE 端口，样机暂无设备侧 SO',
+        physical: 'indie 表示 NPU 的板载网卡。虚线表示每卡端口可接入设备侧 SO 交换机。'
+      },
+      storage
+    }
+  },
+  A3: {
+    hostLinks: { x86: 'PCIe', '鲲鹏': 'HCCS' },
+    hostSwitchLinks: { '鲲鹏': 'HCCS' },
+    scale: '每台 8 个 NPU（物理卡）· 每个 NPU 含 2 个 die · 每个 die 对应 1 个逻辑 device',
+    overview: {
+      title: '每机 16 个 die 接入内侧 1520，8 个共享 RoCE 口接入外侧 1520',
+      physical: '每个 die 通过 HCCS 连接内侧 1520。同卡两个 die 的板载网卡共用一个对外 RoCE 口，经外侧 1520 接入 SO 参数面的以太交换机。'
+    },
+    routes: {
+      within: {
+        label: '机内 HCCS', title: '16 个 die 分别通过 HCCS 接入同一台内侧 1520',
+        physical: '每个 NPU 的两个 die 各有独立的 HCCS 接入链路。每台机器有 8 个 NPU，共 16 条链路接入内侧 1520。'
+      },
+      pair: {
+        label: '1520 双机直连', title: '两机的内侧 1520 直接相连',
+        physical: '机器 A 的 die 经 HCCS 接入本机内侧 1520，再经双机直连链路到达机器 B 的内侧 1520 和对端 die。'
+      },
+      su: {
+        label: '跨机 SU 交换', title: '两机经 SU 交换互联',
+        physical: '从本机 NPU 可沿 HCCS 交换通路到达对端 NPU。图示直连与上联代表不同接线配置，均提供跨机 SU 能力。'
+      },
+      so: {
+        label: 'RoCE / SO 以太交换机', title: '每个 A3 NPU 的两块板载网卡共用一个对外 RoCE 口',
+        physical: 'indie 表示 die 上的板载网卡。同卡两块 indie 之间引出的紫线表示共享的物理端口。每机 8 个端口接到外侧 1520，再经 RoCE 上联 SO 参数面的以太交换机。',
+        refs: ['a3Hardware']
+      },
+      storage
+    }
+  },
+  A5: {
+    name: 'A5 DT',
+    hostLinks: { x86: 'PCIe', '鲲鹏': 'UB' },
+    scale: '双路鲲鹏 · 八卡 UB 全互联和机内交换 · 跨机 SU 有，设备侧 SO 暂无',
+    overview: {
+      title: '机内八卡 UB 直连及交换，跨机 SU 可用',
+      physical: '各卡可经机内 UB 交换通路互访，也可走八卡 Full Mesh。L1 US 属于 SU 交换路径，当前样机暂无外接 RoCE 网卡。',
+      refs: ['dtHardware', 'dtFabric']
+    },
+    host: {
+      title: '两颗鲲鹏 CPU 分别经 UB 接入四个 NPU',
+      physical: '每颗 CPU 连接四张卡。图中用 NPU 0–3 和 4–7 表示两组，实际卡号取决于机器的编号。',
+      refs: ['kunpeng950']
+    },
+    routes: {
+      hccs: {
+        label: 'CPU 间 HCCS', title: 'CPU 0 与 CPU 1 通过 HCCS 互联',
+        physical: 'HCCS 连接本机两个鲲鹏 CPU 插槽，维护两颗处理器之间的缓存一致性。',
+        refs: ['kunpeng950']
+      },
+      within: {
+        label: '机内 UB', title: '八卡 UB 全互联',
+        physical: '每个 NPU 通过 UB 直连本机其余 7 个 NPU，单机共 28 对连接。',
+        refs: ['dtMesh']
+      },
+      withinSwitch: {
+        label: '机内 UB 交换', title: '本机 Device 经 UB 交换互访',
+        physical: '本机各卡都连接 UB 交换设备。机内逻辑端点可以经交换互访，也可使用八卡 Full Mesh 直连。'
+      },
+      su: {
+        label: '柜内 SU / L2 US', title: '同柜各机的 L1 US 接入同一台 L2 US',
+        physical: '机器 A 的 NPU 经本机 L1 US、柜内 L2 US 和机器 B 的 L1 US，到达对端 NPU。',
+        note: '同柜 SU 最多连接 64 张 NPU 卡。图中展示其中两台八卡机器。'
+      },
+      crossRack: {
+        label: '柜间 SU / L2 5808', title: '各柜的 L1 US 直接上联 L2 5808 交换机',
+        physical: '机器 A、B 分处两个机柜时，经各自的 L1 US 接入柜间 L2 5808 交换机。'
+      },
+      so: {
+        label: '设备 SO（暂无）', title: '可外接 1825 网卡，当前样机暂无设备侧 SO',
+        physical: '可选配置由外接网卡接入 RoCE SO 网络。这条路径绕开 L1 US。',
+        note: '虚线表示可选的网卡和上联。',
+        refs: ['dtHardware', 'dtFabric']
+      }
+    }
+  }
+};
+
+const a5Pr = {
+  name: 'A5 PR',
+  hostLinks: machines.A5.hostLinks,
+  scale: '双路 x86 · 每机 8 卡 · 跨组走 Host 侧 PCIe · 跨机 SU 无，设备侧 SO 暂无',
+  overview: {
+    title: '组内四卡 UB 全互联，组间经 Host 侧 PCIe 互访',
+    physical: 'NPU 0–3 接入 PCIe SW 0，NPU 4–7 接入 PCIe SW 1。两颗 CPU 通过 xGMI 互联。两个四卡组之间走 Host 侧 PCIe。样机暂无外接 SO 网卡。',
+    refs: ['prMesh', 'xgmi']
+  },
+  host: {
+    title: '每组四卡通过本组 PCIe 交换机接入一颗 x86 CPU',
+    physical: 'SW 0 下接 NPU 0–3，上接 CPU 0（NUMA 0）。SW 1 下接 NPU 4–7，上接 CPU 1（NUMA 1）。',
+    note: '每个 NPU 接入本组交换机的接口为 PCIe 5.0 ×16，每条通道的速率为 32 GT/s。'
+  },
+  routes: {
+    within: {
+      label: '组内 UB', title: '0–3 和 4–7 各组成一个四卡 UB 全互联组',
+      physical: '每张卡通过 UB 直连同组另外三张卡，每组有 6 对 UB 链路，单机共 12 对。',
+      refs: ['prMesh', 'prCard']
+    },
+    prPcie: {
+      label: '跨组走 Host 侧 PCIe', title: '机内两个四卡组经 Host 侧 PCIe 通信',
+      physical: 'SW 0 接入 NPU 0–3，SW 1 接入 NPU 4–7。组间目标仍可以是另一张卡的 HBM。',
+      note: 'A5 PR 单机最多支持 16 卡。由图中的 8 卡扩展到 16 卡时，机内再增加两台 PCIe 交换机，共四台。'
+    },
+    xgmi: {
+      label: 'CPU 间 xGMI', title: 'CPU 0 与 CPU 1 通过 xGMI 互联',
+      physical: '每台机器有两颗 AMD EPYC 9575F。xGMI（Infinity Fabric）连接这两个 CPU 插槽。',
+      refs: ['xgmi']
+    },
+    so: {
+      label: '设备 SO（暂无）', title: '支持外接 RoCE 网卡，当前样机暂无设备侧 SO',
+      physical: '安装外接网卡后，可经 Host 侧 PCIe 和 RoCE 网络传输。虚线表示可选线路。',
+      note: '样机现状按两组四卡记录。'
+    }
+  }
+};
+
+const state = {model: 'A3', cpu: 'x86', path: 'all', nicOwner: ''};
+const get = id => document.getElementById(id);
+function currentMachine() {
+  return state.model === 'A5' && state.cpu === 'x86' ? a5Pr : machines[state.model];
+}
+
+function modelIcon(container, model) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const icon = document.createElementNS(ns, 'svg');
+  icon.setAttribute('viewBox', '0 0 40 40');
+  container.append(icon);
+  const points = [[7,7],[33,7],[33,33],[7,33]];
+  function line(from, to) {
+    const edge = document.createElementNS(ns, 'line');
+    for (const [name,v] of Object.entries({x1:from[0], y1:from[1], x2:to[0], y2:to[1], stroke:'currentColor', 'stroke-width':1.4})) edge.setAttribute(name,v);
+    icon.append(edge);
+  }
+  for (const [i, from] of points.entries()) {
+    if (model === 'A3') line(from, [20,20]);
+    else for (const to of points.slice(i+1)) line(from,to);
+  }
+  if (model === 'A3') points.push([20,20]);
+  for (const [x,y] of points) {
+    const chip = document.createElementNS(ns,'rect');
+    chip.setAttribute('x',x-3); chip.setAttribute('y',y-3);
+    chip.setAttribute('width',6); chip.setAttribute('height',6);
+    chip.setAttribute('rx',1.3); chip.setAttribute('fill','currentColor');
+    icon.append(chip);
+  }
+}
+
+function setButtons(selector, key) {
+  document.querySelectorAll(selector).forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset[key] === state[key]));
+  });
+}
+function buildRoutes(machine) {
+  const group = get('routes');
+  group.replaceChildren();
+  const options = { all: {label: '全部'}, host: {label: 'Host 接入'}, ...machine.routes };
+  for (const [id, route] of Object.entries(options)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.path = id;
+    button.textContent = route.label;
+    group.append(button);
+  }
+}
+function refreshHighlight() {
+  const machine = currentMachine();
+  const hostSwitchLink = machine.hostSwitchLinks?.[state.cpu];
+  setButtons('#routes button','path');
+  get('drawing').querySelectorAll('[data-paths]').forEach(el => {
+    const dim = state.path !== 'all' && !el.dataset.paths.split(' ').includes(state.path);
+    el.classList.toggle('is-muted', dim);
+  });
+  let route = machine.overview;
+  if (state.path === 'host') {
+    route = machine.host ?? {
+      title: state.cpu + ' Host 经 ' + machine.hostLinks[state.cpu] + ' 连接本机 8 个 NPU',
+      physical: '每台机器的 Host 分别与本机 8 个 NPU 相连。'
+    };
+  } else if (state.path !== 'all') {
+    route = machine.routes[state.path];
+  }
+  get('path-title').textContent = state.nicOwner ? state.nicOwner + ' · indie（板载网卡）' : route.title;
+  const showHostSwitch = hostSwitchLink && ['all','host','within'].includes(state.path);
+  get('physical').textContent = route.physical + (showHostSwitch ?
+    state.cpu + ' Host 还通过 ' + hostSwitchLink + ' 直连本机内侧 1520 交换机。' : '');
+  get('note-text').textContent = route.note ?? '';
+  get('topology-note').hidden = !route.note;
+  const links = (route.refs || []).map(key => {
+    const [caption,href] = references[key];
+    const anchor = document.createElement('a');
+    anchor.className = 'reference';
+    anchor.textContent = caption;
+    anchor.href = href;
+    return anchor;
+  });
+  get('references').replaceChildren(...links);
+}
+function renderMachine() {
+  const machine = currentMachine();
+  if (state.path !== 'all' && state.path !== 'host' && !machine.routes[state.path]) state.path = 'all';
+  buildRoutes(machine);
+  setButtons('[data-model]','model');
+  setButtons('[data-cpu]','cpu');
+  get('model-title').textContent = (machine.name ?? state.model) + ' 双机拓扑';
+  get('scale').textContent = machine.scale;
+  drawTopology(get('drawing'), state, machine.hostLinks[state.cpu], machine.hostSwitchLinks?.[state.cpu]);
+  refreshHighlight();
+}
+function selectPath(path, nicOwner = '') {
+  const toggleOff = state.path === path && (!nicOwner || state.nicOwner === nicOwner);
+  state.path = toggleOff ? 'all' : path;
+  state.nicOwner = toggleOff ? '' : nicOwner;
+  refreshHighlight();
+}
+document.querySelectorAll('[data-model]').forEach(button => {
+  modelIcon(button.querySelector('.mini'),button.dataset.model);
+  button.addEventListener('click', () => {
+    if (state.model === button.dataset.model) return;
+    state.model = button.dataset.model;
+    state.path = 'all';
+    state.nicOwner = '';
+    renderMachine();
+  });
+});
+document.querySelectorAll('[data-cpu]').forEach(button => {
+  button.addEventListener('click', () => {
+    if (state.cpu === button.dataset.cpu) return;
+    state.cpu = button.dataset.cpu;
+    state.nicOwner = '';
+    renderMachine();
+  });
+});
+get('routes').addEventListener('click', event => {
+  const button = event.target.closest('button[data-path]');
+  if (button) selectPath(button.dataset.path);
+});
+get('drawing').addEventListener('click', event => {
+  const target = event.target.closest('[data-focus]');
+  selectPath(target?.dataset.focus ?? 'all', target?.dataset.nicOwner);
+});
+document.querySelector('figure').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && state.path !== 'all') selectPath('all');
+});
+renderMachine();
+</script>
+</body>
+</html>
