@@ -1,9 +1,12 @@
 # simpler 核心设计快照
 
-通信架构讨论稿快照日期为 2026-12-13，硬件结论沿用已有验证，前三章的实现基线为 `d805d5a6`，第四、五章的代码核对基线为 `2a5089a6`。本次未重跑硬件。本地文档检查 11/16 通过，5 项既有问题包括全仓 PR 登记缺口。其余材料沿用 2026-11-14 快照。当前 roadmap 仅维护 Worker L3+ 四方向：#2721 公共基础、#2722 通信与后端、#2723 L2 常驻执行、#2724 多级多机部署。当前进展、依赖与历史记录统一由 roadmap 提供；来源观察仍为 2026-11-13，main 基线 `3bcaf8d4ff86fa9d47a192d31c7fd7cb9221bc47`。
+复杂度管理设计稿以 2026-12-13 的 main `1eb879dd717595d685f0b8549407055feefdfa46` 为源码基线。文中的候选示例单独注明版本，设计建议不代表硬件验收结果。
+
+通信架构讨论稿快照日期为 2026-12-13，硬件结论沿用已有验证，前三章的实现基线为 `d805d5a6`，第四、五章的代码核对基线为 `2a5089a6`。本次未重跑硬件。本地文档检查 11/16 通过，5 项既有问题涉及文档可达性、归属、GitHub 状态缓存和合入及开放项登记。其余材料沿用 2026-11-14 快照。当前 roadmap 仅维护 Worker L3+ 四方向：#2721 公共基础、#2722 通信与后端、#2723 L2 常驻执行、#2724 多级多机部署。当前进展、依赖与历史记录统一由 roadmap 提供；来源观察仍为 2026-11-13，main 基线 `3bcaf8d4ff86fa9d47a192d31c7fd7cb9221bc47`。
 
 ## 阅读入口
 
+- [Simpler 如何管理复杂度](managing-complexity.zh.html) 通过四种可切换的场景、异步写入的失败分支和四方向评审清单，说明 L3+ 与 L2 通信的分工。下载后可用浏览器离线阅读。
 - [通信架构讨论稿](communication-architecture.zh.html) 前三章说明平台拓扑、按链路划分的任务和组件的访问与触发关系。第四至第六章列出通信域生命周期、Platform 接口和 Runtime 调度中待完善的问题。
 - [当前进展、下一步与依赖图](roadmap.html)：四方向总览、L3+、Host DDR、合同细化与责任树直接在同页交互；历史阶段和判断记录折叠阅读。
 - [目标与验收索引](work-items.md) · [来源清单](goal-sources.json) · [覆盖口径](goal-coverage.md)。
@@ -52,6 +55,7 @@
 - [l3l4/remote-startup.md](l3l4/remote-startup.md)
 - [l3l4/scheduling.md](l3l4/scheduling.md)
 - [logical-physical-separation.md](logical-physical-separation.md)
+- [managing-complexity.zh.html](managing-complexity.zh.html)
 - [roadmap.html](roadmap.html)
 - [track-boundaries.md](track-boundaries.md)
 - [work-items.md](work-items.md)

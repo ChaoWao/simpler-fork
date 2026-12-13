@@ -1387,6 +1387,8 @@
     "P0.2/done-followup.md": "P0 已交付证据；历史清理证据（#1689） 终态回收",
     "P0.2/done.md": "P0 已交付证据；历史清理证据（#1689） 终态回收",
     "README.md": "入口、约束、归属/里程碑或历史证据；不创建独立实现目标",
+    "communication-architecture.zh.html": "#2722 通信域、平台链路、引擎与运行时通信调度；#2721 跨进程映射与访问条件",
+    "managing-complexity.zh.html": "#2716 四方向的设计与评审原则，覆盖 L3+ 调度、资源、常驻与 L2 通信，沿用既有目标归属",
     "cpu-npu-shared-memory.md": "#2721 公共资源；#2496/#2497 平台映射；#824 域寿命；#2722；#2723",
     "cpu-npu-shared-memory/domain-member-vs-attachment.md": "#2721 公共资源；#2496/#2497 平台映射；#824 域寿命；#2722；#2723",
     "cpu-npu-shared-memory/domain-membership.md": "#2721 公共资源；#2496/#2497 平台映射；#824 域寿命；#2722；#2723",

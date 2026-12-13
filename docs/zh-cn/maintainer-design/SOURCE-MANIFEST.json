@@ -1,6 +1,6 @@
 {
   "published": "2026-12-13",
-  "branch_base": "e548cc13c0b5804cd129bd5ee27b1db5bb82e8ec",
+  "branch_base": "155d79b9c4bca33bebc2d518cc8823486f884302",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "track2716_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
@@ -175,8 +175,9 @@
     },
     {
       "path": "goal-sources.json",
-      "source_sha256": "284c34b6a830039f0ff3ad5f0964169479fe60af9915248a6b8a4d2d99826efd",
-      "published_sha256": "8b69d129c1b5e5217dc115b545c44535503d1df33563ad48db18d236a11e892a"
+      "source_sha256": "2462ffc9b3c41616f99276a00cc18461fe95b6c8349fdc750817b31541c0b2b4",
+      "published_sha256": "417a235178422e813b37178879f99f39aaa5acf311a1dfb9b892d28a2ce222fb",
+      "export_scope": "Snapshot of published design references and ownership. Local research notes remain outside the export."
     },
     {
       "path": "review/ra-handoff.md",
@@ -218,6 +219,20 @@
       "export_scope": "公开副本已移除内部通信方向索引及分工说明。",
       "revision_date": "2026-12-13",
       "chapters_4_5_baseline": "2a5089a60c516bab1871eb1c3f928a3518524917"
+    },
+    {
+      "path": "managing-complexity.zh.html",
+      "source_sha256": "bf5ae09fcda57692284547e2b0330928ced1afb2de9e3e0079e7a54723e01998",
+      "published_sha256": "bf5ae09fcda57692284547e2b0330928ced1afb2de9e3e0079e7a54723e01998",
+      "source_baseline": "1eb879dd717595d685f0b8549407055feefdfa46",
+      "observed_on": "2026-12-13",
+      "hardware_retested": false,
+      "example_revision": "a7e86607e1b93f7014bda2cf11885c8404fe8bd8",
+      "local_board_guard_summary": {
+        "passed": 11,
+        "total": 16,
+        "pre_existing_failures": 5
+      }
     }
   ],
   "omitted_local_references": [
@@ -292,8 +307,16 @@
   "pr_2714_review_date": "2026-11-10",
   "roadmap_main": "3bcaf8d4ff86fa9d47a192d31c7fd7cb9221bc47",
   "doc_checks": {
-    "passed": 16,
-    "total": 16
+    "passed": 11,
+    "total": 16,
+    "observed_on": "2026-12-13",
+    "pre_existing_failures": [
+      "doc-reachability",
+      "gh-state",
+      "merged-coverage",
+      "open-coverage",
+      "single-owner"
+    ]
   },
   "pr_2893_review_head": "4f04c79446882dde96bb5b173bb7d584ef230afa",
   "pr_2893_merge": "37c2ad5e1e083c9e805e24c002702423eef61c18"

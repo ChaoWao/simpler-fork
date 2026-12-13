@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simpler 如何管理复杂度 · L3+ 与 L2 通信</title>
+<meta name="description" content="从新增一种传输后端出发，分析 Simpler 的接口、部署、通信、异步完成和资源回收。附主线实例与评审清单。">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#182f32;--copy:#304747;--mid:#566c6a;--line:#d7e0db;--teal:#046755;--pale:#e5f3ec;--fine:#f1f5f1;--mono:ui-monospace,Consolas,"Liberation Mono",monospace}
+html{scroll-padding-top:28px}
+body{background:#fbfcfa;color:var(--copy);margin:0;font:17px/1.87 system-ui,-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere}
+a{color:var(--teal);text-decoration-color:#94bbb2;text-underline-offset:.19em;text-decoration-thickness:1px}
+a:hover{color:#004238;text-decoration-color:currentColor}
+b,strong,h1,h2,h3,th{color:var(--ink);font-weight:670}
+button{cursor:pointer;background:none;border:none;color:var(--teal);font:inherit;padding:0}
+:focus-visible,.choose input:focus-visible+label{outline:3px solid #de8626;outline-offset:3px}
+.sr,.skip:not(:focus){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+.skip:focus{position:absolute;background:white;z-index:10}
+.shell{display:grid;grid-template-columns:190px minmax(0,880px);max-width:1270px;gap:clamp(44px,6vw,94px);padding:0 46px;margin:auto;justify-content:center}
+aside{align-self:start;position:sticky;top:0;padding-top:52px;height:100vh;max-height:100dvh;overflow:auto;font-size:15px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;letter-spacing:-1.3px;color:var(--ink);font:bold 29px/1 system-ui,sans-serif;text-decoration:none}
+nav{display:grid;gap:4px;margin:52px 22px 50px 0}
+nav a{text-decoration:none;display:flex;gap:13px;align-items:center;color:var(--mid);padding:9px 11px;border-radius:7px;white-space:nowrap}
+nav b,nav i{font:inherit;color:inherit}
+nav a i{margin-left:-13px}
+nav span,.overline,h2 span,.maps small{font:600 13px/1.5 var(--mono);letter-spacing:.05em}
+nav a:hover{background:var(--fine)}
+nav a[aria-current]{color:var(--teal);background:var(--pale);font-weight:650}
+.sidefoot{margin-right:22px;border-top:1px solid var(--line);display:grid;gap:11px;padding:25px 0 32px;font-size:13px}
+.sidefoot a{text-decoration:none;color:var(--mid)}
+.sidefoot a:hover{text-decoration:underline}
+.sidefoot button{text-align:left;width:max-content;border-bottom:1px solid #8ebdb3}
+main{min-width:0;padding:54px 0 65px}
+.eyebrow,.meta,.caption,.checkfoot,footer div{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.eyebrow{color:var(--teal);font-size:14px;letter-spacing:.045em;font-weight:600}
+.eyebrow i{width:28px;height:1px;background:#89afa4}
+h1{font-size:clamp(38px,3.7vw,53px);line-height:1.24;letter-spacing:-.045em;margin:13px 0 18px;font-weight:780;text-wrap:balance}
+.lead{font-size:clamp(18px,1.42vw,20px);line-height:1.76;letter-spacing:.005em;margin:0;max-width:43em}
+.meta{font-size:13px;color:var(--mid);gap:10px;margin-top:16px}
+.meta a{font:13px var(--mono)}
+header{margin-bottom:34px}
+section{border-top:1px solid var(--line);padding:35px 0 48px}
+h2{display:flex;gap:16px;align-items:baseline;margin:0 0 18px;line-height:1.43;font-size:clamp(24px,2.1vw,31px);letter-spacing:-.02em;text-wrap:pretty}
+h2 span{font-size:18px;color:var(--teal);flex-shrink:0}
+h3{font-size:21px;line-height:1.54;margin:32px 0 10px}
+p{margin:12px 0 15px;text-wrap:pretty}
+p:last-child{margin-bottom:0}
+code{font: .89em/1.55 var(--mono);padding:.12em .29em;color:#184d49;background:#e8f0eb;border-radius:4px}
+.choose{border:0;padding:7px;margin:24px 0 26px;background:#123937;border-radius:14px;color:#d7e9e2;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;position:relative;min-width:0}
+.choose label{font-weight:570;display:grid;text-align:center;align-items:center;font-size:15px;padding:10px 3px;line-height:1.55;cursor:pointer;border-radius:8px}
+.choose label:hover{background:#264e4b}
+.choose input:checked+label{color:#103631;background:#ade6c8}
+.case{display:none;grid-template-columns:1.04fr 1fr;gap:clamp(24px,3vw,48px);align-items:center;grid-column:1/-1;padding:25px 22px 22px;border-top:1px solid #355754;margin-top:3px}
+#s0:checked~#case0,#s1:checked~#case1,#s2:checked~#case2,#s3:checked~#case3{display:grid}
+.layers{display:grid;gap:6px}
+.lane{display:flex;gap:7px;align-items:center;background:#1c4341;border:1px solid #375a55;line-height:1.4;min-height:46px;padding:9px 11px;border-radius:6px;font-size:13px}
+.lane b{flex:0 0 38%;color:#f4faf7;font-size:14px}
+.lane i{font-style:normal;font-size:12px;color:#b5cfc9;white-space:nowrap;margin-left:auto}
+.lane.active{background:#ade6c8;color:#113731;border-color:#ade6c8}
+.active b,.active i{color:inherit;font-weight:750}
+.active i:before{content:"●";font-size:9px;vertical-align:2px;margin-right:4px}
+.answer{font-size:15px;line-height:1.78}
+.overline{color:#a3dec3}
+.answer h3{font-size:22px;color:white;margin:8px 0}
+.answer p{margin:8px 0 0}
+.answer .try{padding-top:12px;margin-top:14px;border-top:1px dashed #50736d}
+.try b{color:#ade6c8;margin-right:.7em}
+.rulelist{margin:20px 0;border-top:1px solid var(--line)}
+.rulelist>div{display:grid;grid-template-columns:140px 1fr;gap:18px;padding:15px 4px;border-bottom:1px solid var(--line)}
+.rulelist b,.flow b{color:var(--teal)}
+.note,.closing{margin-top:24px;padding:17px 22px;background:var(--fine);border-left:3px solid #68998c;font-size:16px}
+.note b{color:var(--teal);margin-right:.45em}
+.example{background:white;border:1px solid var(--line);border-radius:12px;padding:21px 24px 15px;margin:24px 0}
+.caption{font-size:15px;color:var(--ink);font-weight:650;justify-content:space-between}
+.caption small{font-weight:400;color:var(--mid);font-size:13px}
+.traces{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}
+.traces>div{padding:17px 20px;background:#eff5f2;border-radius:6px}
+.traces>div+div{background:#fcf1e2}
+.traces>div>code{display:block;font-size:19px;font-weight:bold;margin:6px 0;color:#00614d;background:transparent;padding:0}
+.traces>div+div>code{color:#954605}
+.traces p{font-size:15px;margin:4px 0;line-height:1.7}
+.refs{font-size:14px;line-height:2}
+.tablewrap{margin:22px 0;border-radius:10px;border:1px solid var(--line);overflow:hidden}
+table{border-collapse:collapse;width:100%;table-layout:fixed;background:white;text-align:left;font-size:15px;line-height:1.75}
+th,td{vertical-align:top;padding:14px 16px}
+thead{background:#eaf1ec}
+thead th:first-child{width:20%}
+tbody th{color:#214743}
+tbody tr+tr{border-top:1px solid var(--line)}
+.engines thead th:last-child{width:31%}
+details{background:#f0f5f2;border-radius:8px;margin-top:10px;padding:0 19px;font-size:16px}
+summary{cursor:pointer;color:#174f46;font-weight:610;padding:13px 0;line-height:1.75}
+details[open]{padding-bottom:16px}
+details[open] summary{border-bottom:1px solid #d2ded8}
+.maps,.flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin:23px 0}
+.maps>div{padding:18px 16px;border:1px solid var(--line);border-top:3px solid #40857b;border-radius:4px 4px 10px 10px;background:white}
+.maps>div:nth-child(2){border-top-color:#7493b7}
+.maps>div:last-child{border-top-color:#cb8a42}
+.maps small{display:block;color:var(--mid);font-family:inherit;letter-spacing:.01em;margin-bottom:10px}
+.maps p,.flow>div{font-size:15px;line-height:1.74}
+.maps p{margin:8px 0 0}
+.flow{gap:27px}
+.flow>div{background:var(--fine);padding:15px;border-radius:8px;position:relative}
+.flow b{display:block;margin-bottom:4px}
+.flow>div+div:before{position:absolute;content:'→';top:calc(50% - 16px);left:-22px;font-size:18px;color:var(--teal)}
+.checklist{border:1px solid var(--line);border-radius:10px;background:white;font-size:16px;overflow:hidden}
+.checklist label{cursor:pointer;padding:16px 22px;display:flex;gap:13px;align-items:baseline}
+.checklist label+label,.checkfoot{border-top:1px solid var(--line)}
+.checklist label:has(:checked){background:#edf7f0}
+.checklist input{flex:0 0 auto;accent-color:var(--teal);width:17px;height:17px;position:relative;top:3px;margin:0}
+.checkfoot{padding:10px 22px;justify-content:space-between;font-size:14px;background:var(--fine);color:var(--mid)}
+[hidden]{display:none!important}
+.closing{font-size:17px;background:var(--pale);border-color:var(--teal)}
+footer{color:var(--mid);border-top:1px solid var(--line);font-size:14px;padding:22px 0}
+footer div{gap:20px;margin-top:10px}
+footer div a:last-child{margin-left:auto}
+@media(max-width:1100px){
+.shell{padding:0 28px;gap:36px;grid-template-columns:171px minmax(0,1fr)}
+.lane{padding:9px 7px}
+.lane b{flex-basis:35%}
+.case{gap:24px;padding:22px 14px}
+}
+@media(max-width:960px){
+html{scroll-padding-top:62px}
+.shell{display:block;padding:0 5vw}
+aside{height:auto;background:#fbfcfa;display:flex;align-items:center;gap:15px;border:0;border-bottom:1px solid var(--line);z-index:3;padding:0}
+nav{display:flex;overflow:auto;gap:3px;margin:0;padding:8px 0;scrollbar-width:none}
+nav a{gap:6px;font-size:14px;padding:7px 10px}
+nav a i{margin-left:-6px}
+.brand{font-size:22px;gap:6px}
+.brand svg{width:26px}
+.sidefoot{display:none}
+main{padding:37px 0}
+}
+@media(max-width:780px){
+.case{grid-template-columns:1fr;gap:20px}
+.layers{gap:4px}
+.lane{min-height:36px;padding:8px 10px}
+.lane b{flex-basis:39%}
+.maps,.flow{grid-template-columns:1fr;gap:10px}
+.flow>div+div:before{display:none}
+.flow b{display:inline;margin-right:1em}
+.maps small,.maps p{margin:4px 0}
+.maps>div{padding:12px 15px}
+.wide{display:none}
+.brand{display:none}
+h1{font-size:clamp(26px,6.5vw,40px)}
+}
+@media(max-width:620px){
+nav{display:grid;width:100%;grid-template-columns:repeat(5,1fr);gap:2px}
+nav a{gap:4px;justify-content:center;padding:8px 0;font-size:13px}
+nav span{font-size:11px}
+nav a i{display:none}
+body{font-size:16px;line-height:1.83}
+.lead{font-size:17px}
+main{padding:24px 0}
+h2{gap:10px;font-size:22px;line-height:1.5}
+h2 span{font-size:15px}
+h3{font-size:19px}
+header{margin-bottom:24px}
+section{padding:26px 0 32px}
+.meta{font-size:12px;gap:5px}
+.meta a{font-size:12px}
+.choose{grid-template-columns:1fr 1fr;margin:20px 0;padding:6px}
+.choose label{font-size:14px;padding:10px 2px}
+.case{padding:13px 8px 12px}
+.lane{padding:8px 6px;font-size:12px;gap:3px}
+.lane b{font-size:12px;flex:0 0 35%}
+.active i:before{display:none}
+.answer{padding:0 5px}
+.answer h3{font-size:19px}
+.rulelist>div,.traces{grid-template-columns:1fr;gap:5px}
+.traces{gap:10px}
+.note,.closing,.example,.traces>div{padding:15px}
+.caption{gap:5px}
+details{padding:0 14px}
+.checklist label,.checkfoot{padding:12px 14px}
+table,tbody,tr,td,tbody th{display:block}
+thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+tbody th{padding:10px 15px;background:#eaf1ec}
+tbody th br{display:none}
+tbody th a{margin-right:.6em}
+td{padding:10px 15px 0}
+td:last-child{padding-bottom:13px}
+td:before{content:attr(data-col);font-size:13px;color:var(--teal);font-weight:650;display:block}
+footer div{gap:9px;font-size:13px}
+}
+@media print{
+@page{margin:16mm}
+body,table,.note,.checklist{font-size:10pt;background:white}
+.shell{display:block;padding:0}
+aside,.choose label,.checkfoot,.skip,footer div{display:none}
+main,section{padding:0 0 8pt}
+h1{font-size:24pt}
+h2{font-size:17pt}
+h3{font-size:13pt}
+h1,h2,h3,summary{break-after:avoid}
+.choose{display:block;background:transparent;border:1px solid #999}
+ .choose .case[id]{display:block!important;color:var(--ink);padding:8pt;border:none;break-inside:avoid}
+.choose .case[id] .layers{display:none}
+.answer,.answer h3,.answer .try b,.overline{color:var(--ink);font-size:10pt;margin:0}
+.answer .try,.answer p{margin:0;padding:0;border:0}
+tr,details,.maps,.note,.example,.checklist label{break-inside:avoid}
+.tablewrap{overflow:visible}
+a{color:inherit}
+}
+
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#content">跳到正文</a>
+<div class="shell">
+<aside>
+<a href="#top" class="brand" aria-label="回到页首"><svg viewBox="0 0 36 36" width="36" height="36" fill="none" aria-hidden="true"><path d="m3 10 15-7 15 7-15 7z" fill="#086556"/><path d="m3 17 15 7 15-7M3 24l15 7 15-7" stroke="#086556" stroke-width="4" stroke-linejoin="round"/></svg>simpler</a>
+<nav aria-label="章节">
+<a href="#impact" aria-current="location"><span>01</span><b>改动</b><i>范围</i></a>
+<a href="#contract"><span>02</span><b>失败</b><i>与重试</i></a>
+<a href="#worker"><span>03</span><b>调度</b><i>与访问</i></a>
+<a href="#comm"><span>04</span><b>通信</b><i>与完成</i></a>
+<a href="#review"><span>05</span><b>评审</b><i>与验证</i></a>
+</nav>
+<div class="sidefoot"><b>相关设计</b>
+<a href="communication-architecture.zh.html">通信架构与访问能力 ↗</a>
+<a href="roadmap.html">四方向路线图 ↗</a>
+<button id="toggle" hidden>展开全部细节</button>
+</div>
+</aside>
+<main id="content">
+<header>
+<div class="eyebrow"><span>架构设计</span><i></i>Worker L3+ 与 L2 通信</div>
+<h1>Simpler 如何管理复杂度</h1>
+<p class="lead">每多一种通信后端，应用、Worker 和调度器要多学几条规则？<br class="wide">理想情况下，只有平台适配器需要理解新后端。调用者沿用原有接口和判断规则。</p>
+<div class="meta">设计建议 <span>·</span> 源码基线 <a href="https://github.com/hw-native-sys/simpler/tree/1eb879dd717595d685f0b8549407055feefdfa46">main 1eb879dd7</a> <span>·</span> 2026-12-13</div>
+</header>
+
+<section id="impact">
+<h2><span>01</span>一次变化，应该改几处？</h2>
+<p>芯片、链路、执行引擎和调度方式可以独立变化。如果应用先选芯片，再选库，最后还要猜何时能释放内存，每多一种组合都会增加所有调用者的负担。</p>
+<p><strong>硬件差异无法消除，重复判断可以消除。</strong> 切换场景，看看在操作语义不变时，哪一层需要理解新机制，哪些层可以直接复用。</p>
+<fieldset class="choose"><legend class="sr">选择一种变化，查看主要改动落在哪一层</legend><input class="sr" type="radio" id="s0" name="example" aria-controls="case0" checked><label for="s0">接入 HIXL</label>
+<input class="sr" type="radio" id="s1" name="example" aria-controls="case1"><label for="s1">Worker 跨机</label>
+<input class="sr" type="radio" id="s2" name="example" aria-controls="case2"><label for="s2">切换 Runtime</label>
+<input class="sr" type="radio" id="s3" name="example" aria-controls="case3"><label for="s3">换队列协议</label>
+<div class="case" id="case0"><div class="layers"><div class="lane"><b>应用与编译器</b><span>算法、布局与协议</span><i>复用</i></div><div class="lane"><b>Worker</b><span>部署、注册与派发</span><i>复用</i></div><div class="lane"><b>Runtime</b><span>依赖、调度与保活</span><i>复用</i></div><div class="lane"><b>资源与通信契约</b><span>访问、提交与完成</span><i>复用</i></div><div class="lane active"><b>Platform</b><span>映射、建链与引擎</span><i>改动</i></div></div>
+    <div class="answer"><div class="overline">场景 01 · 接入 HIXL</div><h3>让 Platform 接入传输库</h3><p>应用仍提交源区间、目标区间和完成要求。由适配器处理注册、连接、发起、等待和注销。</p><p class="try"><b>如何验证</b>同一用例替换传输库，检查目标数据、失败清理和 CPU／AICPU 占用。</p></div></div>
+<div class="case" id="case1"><div class="layers"><div class="lane"><b>应用与编译器</b><span>算法、布局与协议</span><i>复用</i></div><div class="lane active"><b>Worker</b><span>部署、注册与派发</span><i>改动</i></div><div class="lane"><b>Runtime</b><span>依赖、调度与保活</span><i>复用</i></div><div class="lane"><b>资源与通信契约</b><span>访问、提交与完成</span><i>复用</i></div><div class="lane"><b>Platform</b><span>映射、建链与引擎</span><i>复用</i></div></div>
+    <div class="answer"><div class="overline">场景 02 · Worker 跨机</div><h3>把部署差异留给 Worker</h3><p>改变执行位置和控制连接。框架重新判断 Buffer 能否访问，应用保留任务图和逻辑子节点编号。</p><p class="try"><b>如何验证</b>同一份任务本地和双机各跑一次。无法满足共享语义时，明确拒绝并指出缺失条件。</p></div></div>
+<div class="case" id="case2"><div class="layers"><div class="lane"><b>应用与编译器</b><span>算法、布局与协议</span><i>复用</i></div><div class="lane"><b>Worker</b><span>部署、注册与派发</span><i>复用</i></div><div class="lane active"><b>Runtime</b><span>依赖、调度与保活</span><i>改动</i></div><div class="lane"><b>资源与通信契约</b><span>访问、提交与完成</span><i>复用</i></div><div class="lane"><b>Platform</b><span>映射、建链与引擎</span><i>复用</i></div></div>
+    <div class="answer"><div class="overline">场景 03 · 切换 Runtime</div><h3>只替换任务调度实现</h3><p>流式调度和预先建图可以采用不同的等待方式。两者共享传输结果、依赖含义和存储寿命。</p><p class="try"><b>如何验证</b>在两者都支持的路径上扣住完成事件。后继都必须等待，取消后都不能误报成功。</p></div></div>
+<div class="case" id="case3"><div class="layers"><div class="lane active"><b>应用与编译器</b><span>算法、布局与协议</span><i>改动</i></div><div class="lane"><b>Worker</b><span>部署、注册与派发</span><i>复用</i></div><div class="lane"><b>Runtime</b><span>依赖、调度与保活</span><i>复用</i></div><div class="lane"><b>资源与通信契约</b><span>访问、提交与完成</span><i>复用</i></div><div class="lane"><b>Platform</b><span>映射、建链与引擎</span><i>复用</i></div></div>
+    <div class="answer"><div class="overline">场景 04 · 换队列协议</div><h3>把消息格式留给应用</h3><p>更换队列布局、批量策略或停止消息。框架继续保证区间合法、读写有序、使用期间存储有效。</p><p class="try"><b>如何验证</b>用同一组区间与信号原语驱动两种协议，核对背压、排空和最后一次访问。</p></div></div>
+</fieldset>
+<h3>如何判断抽象值得保留</h3>
+<p><strong>同一抽象优先复用同一实现。</strong>只有硬件机制、编程模型或实测成本确实不同，才在同一接口下分开实现。如果共享变成复制，或目标可见变成仅在本地发出，用户得到的保证已经变化，接口必须让人看出来。</p>
+<div class="rulelist">
+<div><b>Clean Code</b><span>让读者在一处看懂一条规则。例如用不同类型表达逻辑编号、域内 rank 和硬件地址，避免靠上下文猜整数的含义。</span></div>
+<div><b>架构</b><span>决定谁有权解释这条规则。平台解释硬件事件，调度器解释依赖，应用决定业务何时继续。</span></div>
+<div><b>自动化验证</b><span>用同一组调用和故障验证不同实现。增加后端时需要补适配和证据，调用者无需复制一份处理流程。</span></div>
+</div>
+<p class="note"><b>删除试验</b> 拿掉一层之后，若各调用者都要自己注册、等待和回滚，这层有价值。若只是少转发一遍同样的参数和错误码，就合并这层。L3 通信先明确 Platform 内部职责，只有独立装载、依赖隔离或版本约束确有收益时才拆独立 <code>.so</code>。</p>
+</section>
+
+<section id="contract">
+<h2><span>02</span>一次写入返回失败，可以重试吗？</h2>
+<p>看 A5 RDMA 的一笔异步写。发送请求和登记完成事件是两步。<strong>同一个 <code>REJECTED</code> 可以发生在发送之前，也可以发生在发送之后。</strong>上层读到这个词，还无法决定是否重试。</p>
+<div class="example">
+<div class="caption">主线实例 · A5 RDMA <small>两个计数依次为已提交、已登记</small></div>
+<div class="traces">
+<div><b>建立会话失败</b><code>REJECTED &nbsp; 0 / 0</code><p>本次未提交写入。还需判断失败原因能否恢复。</p></div>
+<div><b>写入已发出，登记失败</b><code>REJECTED &nbsp; 1 / 0</code><p>外层调用 <code>event.Wait</code> 收尾。重新发起可能重复写入。</p></div>
+</div>
+<div class="refs"><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/src/a5/platform/include/comm/async/backends/rdma/submit.h#L79-L100">发送与 Wait</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/src/a5/platform/include/comm/async/backends/rdma/submit.h#L40-L76">登记分支</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/src/common/platform_comm/async/types.h#L44-L71">返回字段</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/tests/ut/cpp/a5/platform/test_async_backends.cpp#L531-L578">同步与失败测试</a></div>
+</div>
+<p>如果每个 Runtime 的开发者都得阅读 RDMA 源码才能使用返回值，接口只统一了写法。<strong>建议让后端交代已经发生的效果，以及接下来谁负责收尾。</strong> 同一个判断也要适用于 SDMA、URMA 和其他异步引擎。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>能证明的事实</th><th>Platform 的责任</th><th>Runtime 的决定</th></tr></thead>
+<tbody>
+<tr><th>没有发出</th><td data-col="Platform 的责任">区分可以重试的忙碌状态与参数或能力错误。主线 <code>BUSY</code> 明确允许重试。</td><td data-col="Runtime 的决定">只对明确可重试的请求安排重试。其余报告原因。</td></tr>
+<tr><th>已经发出</th><td data-col="Platform 的责任">优先在发送前预留完成记录。若只能先发，登记失败也要负责等待或保留追踪凭据。</td><td data-col="Runtime 的决定">保活涉及的区间。部分失败只处理有证据的部分，禁止整批重放。</td></tr>
+<tr><th>结果已知</th><td data-col="Platform 的责任">同步完成可直接报告。异步完成说明保证到了哪一步，以及还有没有硬件访问。</td><td data-col="Runtime 的决定">达到依赖所需的可见性后放行后继。最后一次使用结束后才允许回收。</td></tr>
+<tr><th>结果不明</th><td data-col="Platform 的责任">标明不确定的请求与资源，继续排空或隔离，保留诊断线索。</td><td data-col="Runtime 的决定">停止相关复用和新提交。超时只说明等待结束，不能据此释放内存。</td></tr>
+</tbody></table></div>
+<details><summary>同一问题也出现在取消路径。调度器应该认识网卡吗？</summary>
+<p>A3 流式调度（TMR）的 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/src/a2a3/runtime/tensormap_and_ringbuffer/runtime/scheduler/scheduler_cold_path.cpp#L885-L925">取消代码</a> 在调用 <code>condition.test()</code> 前还识别 RoCE 引擎、RDMA 句柄和 SDMA 对齐。Platform 已有 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/src/a2a3/platform/include/comm/async/arch_backends.h#L21-L30">统一轮询入口</a> 和 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/src/a2a3/platform/include/comm/async/backends/rdma/completion.h#L24-L43">RDMA 事件校验</a>。两处同时懂编码会扩大改动范围。</p>
+<p>建议 Platform 统一校验事件格式并报告进度，Runtime 保留取消策略。正常完成允许放行后继，失败图排空只为确认硬件停止访问。可以沿用<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/tests/ut/cpp/a2a3/runtime/tensormap_and_ringbuffer/test_entry_cache_deinit.cpp#L386-L401">注入完成队列记录的测试</a>，分别验证未完成、成功和错误时队尾是否推进，再核对取消后依赖仍未满足。</p></details>
+<details><summary>一处很小的重复也会放大维护成本</summary>
+<p><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/python/simpler/comm_domain.py#L128-L129">Python</a> 用元组位置生成工作区掩码，<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/src/common/platform_comm/comm_context.h#L28-L34">C++</a> 用枚举定义同一组位。两边目前一致。建议由一个定义生成两端常量，或在测试中逐项交叉验证。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/src/common/platform_comm/async/types.h#L73-L86">完成事件的引擎编号</a> 另有含义，不能拿来替代工作区位序。</p></details>
+</section>
+<section id="worker">
+<h2><span>03</span>Worker 能提交任务，能直接读它的内存吗？</h2>
+<p>假设 L4 管理两个 L3，每个 L3 管理两张卡。某个 L3 想读子进程分配的设备内存。需要分别回答三个问题。</p>
+<div class="maps">
+<div><small>控制树 · 谁派给谁</small><b>L4 → L3 → L2</b><p>Worker 表示逻辑职责。部署描述执行进程在哪台机器、哪个设备或上下文里。</p></div>
+<div><small>任务图 · 谁等谁</small><b>生产 → 写入 → 消费</b><p>依赖决定任务何时可以启动。只等待先后顺序，还是同时保活资源，需要分别表达。</p></div>
+<div><small>访问关系 · 谁能读写</small><b>进程 → 映射 → 存储</b><p>同一台机器上的另一个进程也需要合法接入。父子关系无法赋予直接解引用地址的能力。</p></div>
+</div>
+<h3>控制面只暴露一套 Worker 语义</h3>
+<p>应用声明拓扑、注册可调用对象、提交任务、取得结果、关闭。编译器交付可执行内容，应用和编译器都复用 Simpler 的执行入口。父子调度沿树递归，Orchestrator 声明依赖，Scheduler 决定就绪，目标 Worker 执行。</p>
+<p><strong>部署目标</strong>是让 L4 → L3 和 L3 → L2 的本机、远端控制都复用 Direct MPI。MPI 负责进程协作、命令和回执，可携带约定的小参数或数据。大块存储如何共享、经何种引擎传输，要独立判定。</p>
+<details><summary>主线怎样注册远端 callable？统一部署还需要注意什么？</summary>
+<p><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/python/simpler/worker.py#L9356-L9417">Worker.register</a> 返回不透明句柄。启动前注册进入快照，启动后对合格目标发布。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/python/simpler/worker.py#L9517-L9569">Direct MPI 的 Python 注册路径</a> 校验序列化内容的摘要并在本地加载。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/user/reference/python-api.md#L303-L310">芯片侧</a> 把句柄解析成进程私有槽位。建议覆盖部分安装失败回滚、并发关闭、失效句柄及重启后的旧回执。</p>
+<p><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/python/simpler/worker.py#L6617-L6628">主线仍有多种组树方式</a>。L4 可在构造时给出 <code>deployment</code>，手工组树在 <code>init()</code> 前添加子节点。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/user/reference/python-api.md#L51-L72">自动部署</a> 有平台和 Runtime 限制，L4 Host Tensor 内联传输还规定了方向和大小。统一控制是设计目标，不能据此推定所有平台都走同一路径。</p></details>
+<h3>让 Buffer 说明存储，让 Tensor 说明视图</h3>
+<p><strong>Buffer</strong> 标识底层存储、位置、范围和谁拥有它。<strong>Tensor</strong> 携带 Buffer 引用及形状、步长、偏移、类型。跨进程传递这份描述，叶端在当前上下文解析成可用地址。读写方向属于本次操作，驱动要求的授权仍须落实。只有业务确实要保留旧快照，才考虑写时复制。</p>
+<div class="flow">
+<div><b>先核身份</b>所属端点、存储代次、范围、使用期限</div>
+<div><b>再核路径</b>访问者部署、物理链路、可用引擎、进程导入或注册</div>
+<div><b>最后核操作</b>平台与 Runtime 支持、工作区、同步和可见性</div>
+</div>
+<p>满足条件时可以<strong>映射同一份存储</strong>。只需要传值时，可以按约定<strong>显式复制</strong>。如果调用者要求共享，但接收方只能拿到副本，就<strong>拒绝并说明原因</strong>。这能避免“读到了初值，后续更新却看不见”的错误。</p>
+<p class="note"><b>回到 L3 读取 GM 的例子</b>　主线 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/python/simpler/comm_endpoints.py#L1052-L1100">Host 访问候选</a> 对同机共享内存可给出映射，对普通设备分配可给出由拥有方代拷。另有 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/l3-l2-orch-comm.md#L48-L55">共享通信区间</a>，L3 进程在板上通过 VMM 导入子进程的 GM 区间并用 ACL 拷贝字节。能导入、能复制和 CPU 能直接读写是三种不同保证。</p>
+<h3>建域只在需要成员关系时发生</h3>
+<p>L3 可以是域的创建者、Host 窗口的借用者或传输的发起者。主线普通通信域以芯片 Worker 为成员。比如有序列表 <code>[1, 0]</code> 里，逻辑子节点 1 的域内 rank 是 0。MPI rank 标识进程，由控制层维护。设备编号、Worker ID、MPI rank、域内 rank 分开映射。</p>
+<p>两个 L3 协调任务可以用控制消息。两个端点传一段已注册的内存，可以直接评估点对点路径。只有需要有序成员、共享窗口或集合通信时才引入相应的域。Host 发起传输或使用 Host DDR，均不足以证明任意 CPU 与 NPU 已能混编成域。</p>
+<details><summary>主线依据与必须保持的生命周期</summary>
+<p><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L45-L74">成员、域与复用</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L319-L341">Host 访问者</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/user/reference/python-api.md#L323-L328">等待与保活</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L263-L283">会话代次</a></p>
+<p><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L247-L261">跨节点建域</a> 先准备并导出，汇总后导入，全部成功才提交，失败则回滚。复用须匹配有序成员和配置。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L78-L107">域的释放</a> 先阻止新使用，再等已接纳的使用者结束，最后物理释放。Buffer 和域应遵守同一套寿命规则，登记表的数量由实现决定。</p></details>
+</section>
+
+<section id="comm">
+<h2><span>04</span>从一次通信请求到安全回收</h2>
+<p>应用描述操作、源与目标、字节范围，以及消费者需要的顺序和可见性。平台选择满足条件的实现。低层内核可以显式指定必要的引擎或资源约束，选择失败要给出原因。<strong>用户通过 Simpler 表达意图，厂商库的连接与句柄留在适配器内。</strong></p>
+<h3>谁访问链路，谁触发访问？</h3>
+<p>下表只列具体路径。发起业务请求的人、向引擎下达命令的人、执行访存的硬件和观察完成的人，可能分属四处。</p>
+<div class="tablewrap"><table class="engines">
+<thead><tr><th>场景</th><th>X · 谁访问</th><th>Y · 谁触发</th><th>完成或寻址条件</th></tr></thead>
+<tbody>
+<tr><th><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/zh-cn/design/rdma-a3-simpler.md#L3-L39">A3 RDMA</a><br>同机双卡</th><td data-col="X · 谁访问">设备 RoCE 网卡访问对端 HBM</td><td data-col="Y · 谁触发">AIV 内核提交请求</td><td data-col="完成或寻址条件">AICPU 观察完成队列。AIV 返回后还要等传输成功。</td></tr>
+<tr><th><a href="https://github.com/hw-native-sys/simpler/blob/a7e86607e1b93f7014bda2cf11885c8404fe8bd8/examples/workers/l4/pd_host/README.md#L177-L202">A3 HIXL</a><br>候选示例</th><td data-col="X · 谁访问">设备 RoCE 网卡搬运数据</td><td data-col="Y · 谁触发">Host 调库，库内 AICPU 内核驱动通信</td><td data-col="完成或寻址条件">Host 等待批量写。应用还要汇总所需写入。计入 AICPU 成本。</td></tr>
+<tr><th><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L161-L181">A5 Host DDR</a><br>同步读</th><td data-col="X · 谁访问">MTE 读取已映射窗口</td><td data-col="Y · 谁触发">AICore 内核发起</td><td data-col="完成或寻址条件">请求方有对应窗口映射。CPU 写入与设备读取仍需定序。</td></tr>
+<tr><th><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L161-L181">A5 Host DDR</a><br>异步读</th><td data-col="X · 谁访问">URMA 引擎读取注册区间</td><td data-col="Y · 谁触发">AIV 内核通过工作区提交请求</td><td data-col="完成或寻址条件">以对端注册内存和偏移寻址。不能把对端描述符当作本地指针。</td></tr>
+</tbody></table></div>
+<p>同一代芯片也要看实际链路。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/a5-host-comm-domain.md#L17-L44">A5 Host DDR 的主线记录</a> 中，DT 的 UB 路径有 URMA 读验证，PR 的 PCIe 路径曾经映射和注册成功，实际读取却出现 ACK 超时。能力判断必须落到具体操作。</p>
+<p class="note"><b>什么时候直接复用 HIXL？</b>　在目标平台，以同样的内存来源、传输方向、完成保证和故障恢复要求，验证功能、延迟、吞吐与资源占用。达标就由 Platform 复用。若业务要求计算内核直接提交，或对 AICPU 占用有硬限制，就单独验证这条路径。候选示例固定在 <code>a7e86607e</code>，只说明分工。</p>
+<details><summary>怎样避免“芯片 × 引擎 × Runtime”组合扩散到每个模块？</summary>
+<p>按操作记录支持条件。平台声明可执行的引擎、内存类型、触发方式和完成保证。Runtime 声明自己能调度和观察的能力。部署后再核对真实拓扑、映射、驱动和可用资源。每条规则只由掌握事实的模块维护，其他入口消费结果。不要让一张全局大表重复描述运行时才知道的事实。</p>
+<p>例如 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/python/simpler/worker.py#L12168-L12208">Worker 的域参数校验</a> 区分平台、内存源、工作区和 Runtime。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L186-L196">A2/A3 Host 窗口</a> 的本地 MTE 与对端 SDMA 条件不同。建议用同一份能力定义驱动入口校验与测试组合，真正提交前仍验证上下文和资源。资格、实际传输、性能达标分别给证据。</p></details>
+<h3>调度器应当等待哪件事？</h3>
+<p>把一次写入拆成三个独立问题。它们可以由同一事件同时证明，也可能需要不同的信号。接口应写清事件保证了什么。</p>
+<div class="rulelist">
+<div><b>源可复用</b><span>传输引擎不再读源区间。若还有其他使用者，仍要保留存储。</span></div>
+<div><b>目标可消费</b><span>目标消费者能看到约定的数据。通知、屏障或等待按相应内存模型执行，发出请求本身无法证明可见。</span></div>
+<div><b>资源可释放</b><span>所有相关任务和硬件停止访问，登记与映射按所有权解除。一个任务的成功只结束自己的那份使用。</span></div>
+</div>
+<p>TMR 流式调度与 HBG（Host 预先建图）共享这些含义。两者可采用不同的推进机制。比如 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/src/a5/runtime/host_build_graph/README.md#L92-L99">A5 HBG 图内的延迟等待</a> 必须在本次调用内结束，依赖后续调用才能满足的等待应在构图时排除。</p>
+<h3>一次 Run 内持续工作，协议归谁？</h3>
+<p>L3 交付输入并发布就绪信号，L2 在同一次运行中多轮处理、回报完成。队列满时暂停接纳，收到停止请求后拒绝新输入，排空已接纳工作再退出。重复调用 <code>run()</code> 或维持进程常驻，分别验证了其他寿命，不能替代这条路径的验证。</p>
+<p>框架提供合法区间、顺序与信号原语、在途保护和资源上限。应用决定队列布局、批量、停止消息与业务重试策略。已有的 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/tests/st/worker/comm_region/templates/spsc_queue/README.md#L10-L28">单生产者单消费者队列模板</a> 可以复用，通用区间不应绑定该协议。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/design/ccu-native-abi.md#L1-L7">CCU</a> 同样由模块定义通信算法，Runtime 管理注册、执行参数、事件和完成。</p>
+</section>
+<section id="review">
+<h2><span>05</span>怎样证明复杂度真的降了？</h2>
+<p>评审新后端时，先用一句话写明用户得到的能力，再对照下面四条路径。给每条路径配一组正反用例。正常路径要证明结果正确，故意破坏条件时要能抓到错误。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>方向</th><th>应保持的行为</th><th>怎样暴露错误</th></tr></thead>
+<tbody>
+<tr><th><a href="https://github.com/hw-native-sys/simpler/issues/2721">#2721</a><br>资源与任务</th><td data-col="应保持的行为">同一视图交给多个消费者，每次接纳都保活到底。</td><td data-col="怎样暴露错误">保持最后一个使用者在途并请求释放，确认拒绝新使用且旧存储仍在。替换代次后拒绝旧句柄。</td></tr>
+<tr><th><a href="https://github.com/hw-native-sys/simpler/issues/2722">#2722</a><br>通信后端</th><td data-col="应保持的行为">同一读写用例换引擎或 Runtime 后仍提供所要求的可见性。</td><td data-col="怎样暴露错误">注入已发出但登记失败，核对发出次数、收尾和后继。故意漏登记应能检出提前消费。</td></tr>
+<tr><th><a href="https://github.com/hw-native-sys/simpler/issues/2723">#2723</a><br>常驻执行</th><td data-col="应保持的行为">一次 Run 多轮工作，满队列可恢复，停止后能排空。</td><td data-col="怎样暴露错误">让队列恰好满，保留最后一笔在途工作，再发送停止请求。断言拒绝新请求，旧输出仍可取回。</td></tr>
+<tr><th><a href="https://github.com/hw-native-sys/simpler/issues/2724">#2724</a><br>多机部署</th><td data-col="应保持的行为">同一逻辑树换部署，注册、提交、回执和退出的语义一致。</td><td data-col="怎样暴露错误">让部分目标注册失败或断开会话，核对回滚、过期回执、进程退出与资源释放。跨机结论用真实双机验证。</td></tr>
+</tbody></table></div>
+<p>建议在 CI 中检查模块依赖和跨语言常量，用同一套参数化用例覆盖声明支持的组合，验证不支持的组合能在产生副作用前明确拒绝。测试使用<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/testing.md#L26-L37">握手和可观测状态</a>建立顺序，超时仅作等待上限。例如 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/tests/st/a5/host_build_graph/async_completion/test_oracle_negative_control.py#L60-L94">HBG 漏登记负对照</a> 专门检查提前消费。性能单独量，在相同负载下比较端到端延迟、带宽、可重叠的有效计算、进程和线程 CPU 时间、AICPU 占用及工作区峰值。</p>
+<h3>记录三项能从代码里查到的成本</h3>
+<p>对照同类后端的接入，记录<strong>调用者新增的必填参数、重复判断同一规则的模块、按后端名称分支的调度路径</strong>。例如接入一种等价传输库，如果四类调用者各多出一个库名判断，即使每个函数都更短，维护成本也上升了。若确有新的可见性保证，就把它写成独立能力并给出测试。</p>
+<h3>一份可以直接用于 PR 的清单</h3>
+<div class="checklist">
+<label><input type="checkbox"><span><b>用户需要知道什么？</b> 写出最小调用例子。接入同语义后端，检查调用者是否多学了库名、设备代次或重试规则。</span></label>
+<label><input type="checkbox"><span><b>这条规则由谁维护？</b> 列出依赖方向和改动模块。检查通用调度代码是否开始引用厂商头文件或识别新引擎编号。</span></label>
+<label><input type="checkbox"><span><b>为什么现有实现不够？</b> 给出功能缺口或同条件实测差异。每个新增分支都要有独立存在的依据。</span></label>
+<label><input type="checkbox"><span><b>失败后谁还在访问？</b> 写清已发出、已跟踪、可重试、目标可见与最终回收的证据，覆盖正常、取消和失联。</span></label>
+<label><input type="checkbox"><span><b>下一个后端能复用什么？</b> 指出共享的代码、同一组正反测试和所需硬件证据。保留实际执行的版本、配置与测量条件。</span></label>
+<div class="checkfoot" hidden><output aria-live="polite"></output><button id="clear">清空勾选</button></div>
+</div>
+<p class="closing"><b>建议从一笔异步写入开始。</b> 先用 A5 的登记失败和 A3 的取消排空，写出相同的结果判据。再让第二种引擎复用这套测试。若加入它仍需在每个调度器里解释新的错误码，就继续收紧接口。</p>
+</section>
+<footer>文章讨论 <a href="https://github.com/hw-native-sys/simpler/issues/2716">Worker L3+ 四方向</a> 的设计和评审方法。代码片段均链接固定版本，未据此推断硬件验收或实时进度。<div><a href="communication-architecture.zh.html">通信架构与访问能力 ↗</a><a href="roadmap.html">路线图与依赖 ↗</a><a href="#top">回到页首 ↑</a></div></footer>
+</main>
+</div>
+<script>
+const $=s=>document.querySelector(s), all=s=>Array.from(document.querySelectorAll(s));
+const toc=all('nav a'), blocks=all('section'), items=all('.checklist input'), more=all('details');
+let current=-1;
+function mark() {
+  const bottom=window.scrollY+window.innerHeight>=document.documentElement.scrollHeight-3;
+  const index=bottom?blocks.length-1:Math.max(0,blocks.filter(n=>n.getBoundingClientRect().top < 126).length-1);
+  if(index===current) return;
+  current=index;
+  toc.forEach((a,i)=>i===index?a.setAttribute('aria-current','location'):a.removeAttribute('aria-current'));
+  if (window.innerWidth<=960) {
+    const bar=$('nav'), el=toc[index];
+    bar.scrollLeft=el.offsetLeft-bar.offsetLeft-(bar.clientWidth-el.clientWidth)/2;
+  }
+}
+addEventListener('scroll',mark,{passive:true});addEventListener('resize',mark);mark();
+const count=()=>{$('output').textContent='已核对 '+items.filter(x=>x.checked).length+' / '+items.length+' 项 · 仅本页有效';};
+$('.checkfoot').hidden=false;items.forEach(x=>x.addEventListener('change',count));
+$('#clear').onclick=()=>{items.forEach(x=>x.checked=false);count();};count();
+const toggle=$('#toggle');toggle.hidden=false;
+function sync(){toggle.textContent=more.every(d=>d.open)?'收起全部细节':'展开全部细节';}
+toggle.onclick=()=>{const state=!more.every(d=>d.open);more.forEach(d=>d.open=state);sync();};
+more.forEach(d=>d.addEventListener('toggle',sync));
+let openBefore;
+addEventListener('beforeprint',()=>{openBefore=more.map(d=>d.open);more.forEach(d=>d.open=true);});
+addEventListener('afterprint',()=>more.forEach((d,i)=>d.open=openBefore[i]));
+</script>
+</body>
+</html>
