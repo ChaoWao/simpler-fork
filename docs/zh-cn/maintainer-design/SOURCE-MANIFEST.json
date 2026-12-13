@@ -1,6 +1,6 @@
 {
-  "published": "2026-12-09",
-  "branch_base": "11eb5d2c9ef8fe5a484a3d7c686d408ae5ff3e3b",
+  "published": "2026-12-13",
+  "branch_base": "e548cc13c0b5804cd129bd5ee27b1db5bb82e8ec",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "track2716_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
@@ -205,8 +205,8 @@
     },
     {
       "path": "communication-architecture.zh.html",
-      "source_sha256": "2eda8d057d7c073ca8ff2078b9dfb699f8ceb48a645f2cfe368f62c1e23eae77",
-      "published_sha256": "2eda8d057d7c073ca8ff2078b9dfb699f8ceb48a645f2cfe368f62c1e23eae77",
+      "source_sha256": "48b245fbec1b63238cd00dc818f73ca65b0497ed2c984582f12c154b3f505646",
+      "published_sha256": "cbd22ccd263f7727993d71d883d2ce682f86a9ca3ee38bc7dcd124a859e8f1d3",
       "source_baseline": "d805d5a6721b32ab4cec6be075fd8fa567415fd1",
       "observed_on": "2026-12-09",
       "hardware_retested": false,
@@ -214,7 +214,10 @@
         "passed": 11,
         "total": 16,
         "pre_existing_failures": 5
-      }
+      },
+      "export_scope": "公开副本已移除内部通信方向索引及分工说明。",
+      "revision_date": "2026-12-13",
+      "chapters_4_5_baseline": "2a5089a60c516bab1871eb1c3f928a3518524917"
     }
   ],
   "omitted_local_references": [
