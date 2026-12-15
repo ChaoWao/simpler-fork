@@ -1,19 +1,18 @@
 # simpler 核心设计快照
 
-复杂度管理设计稿以 2026-12-13 的 main `1eb879dd717595d685f0b8549407055feefdfa46` 为源码基线。文中的候选示例单独注明版本，设计建议不代表硬件验收结果。
-
-通信架构讨论稿快照日期为 2026-12-13，硬件结论沿用已有验证，前三章的实现基线为 `d805d5a6`，第四、五章的代码核对基线为 `2a5089a6`。本次未重跑硬件。本地文档检查 11/16 通过，5 项既有问题涉及文档可达性、归属、GitHub 状态缓存和合入及开放项登记。其余材料沿用 2026-11-14 快照。当前 roadmap 仅维护 Worker L3+ 四方向：#2721 公共基础、#2722 通信与后端、#2723 L2 常驻执行、#2724 多级多机部署。当前进展、依赖与历史记录统一由 roadmap 提供；来源观察仍为 2026-11-13，main 基线 `3bcaf8d4ff86fa9d47a192d31c7fd7cb9221bc47`。
+2026-12-15 的拷贝与部署讨论以 main `96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e` 为基线。基础拷贝的接口归属、动态库划分和无卡 L3 部署矩阵是设计建议。验证覆盖 33 个相关测试和 L2 模拟器的双向拷贝，未复测实卡或整套独立部署。
 
 ## 阅读入口
 
-- [Simpler 如何管理复杂度](managing-complexity.zh.html) 通过四种可切换的场景、异步写入的失败分支和四方向评审清单，说明 L3+ 与 L2 通信的分工。下载后可用浏览器离线阅读。
-- [通信架构讨论稿](communication-architecture.zh.html) 前三章说明平台拓扑、按链路划分的任务和组件的访问与触发关系。第四至第六章列出通信域生命周期、Platform 接口和 Runtime 调度中待完善的问题。
-- [当前进展、下一步与依赖图](roadmap.html)：四方向总览、L3+、Host DDR、合同细化与责任树直接在同页交互；历史阶段和判断记录折叠阅读。
+- [通信架构与访问能力](communication-architecture.zh.html) 解释映射、建域和搬运引擎的分工。可从[拷贝接口](communication-architecture.zh.html#copy-contract)、[部署矩阵](communication-architecture.zh.html#deployment-matrix)或[异步完成](communication-architecture.zh.html#s6-2)进入。
+- [如何评审拷贝路径](managing-complexity.zh.html#copy-review) 用单卡与跨卡 SDMA 说明访问条件、依赖和失败后的资源寿命。
+- [通信规划与 Issue 归属](review/issue-map-2716.zh.html) 保留 #2716 的实际父链。可按[拷贝验收分工](review/issue-map-2716.zh.html#copy-owners)查看建议与待定事项。
+- [历史路线图与依赖图](roadmap.html) 的 GitHub 观察为 2026-11-13，核对基线为 `3bcaf8d4ff86fa9d47a192d31c7fd7cb9221bc47`。
 - [目标与验收索引](work-items.md) · [来源清单](goal-sources.json) · [覆盖口径](goal-coverage.md)。
 - [L3+ 设计原则](l3plus-design.md) · [公共用户面](worker-memory-model/user-surface.md) · [退休合同](worker-memory-model/access-retirement-contract.md)。
 - [#2714 具名复审](review/pr-2714.md)：保留 reviewed head、测试边界与合入回执。
 
-## 四方向与下一步
+## 历史路线图中的四方向与下一步（2026-11-14）
 
 | 方向 | 关注点与下一步 |
 | ---- | -------------- |
@@ -26,8 +25,11 @@
 
 ## 快照范围
 
-- #2716 原生树 43 节点 / 42 条归属边；当前保留 44 个相关 Issue、13 个交接节点 / 11 条关系及 7 条历史资源迁移合同关系。
-- 当前图来源观察保留原日期；范围确认日期不能替代状态或硬件复验日期。父子归属不当作执行先后。
+- 通信架构前三章以 `d805d5a6`、第四章以 `2a5089a6`、第 5.1 节以 `28df3a087` 为基线。复杂度文章原案例保留 `1eb879dd7`。各节单列的测试版本和候选版本仍按原记录。
+- 归属页使用 2026-12-15 北京时间 14:51 的树和 14:59 的开放项观察，归类证据为 `60b2dcd93`。三个能力方向是本地讨论建议，GitHub 仍按四个方向跟踪。内部任务索引和进展记录仅在本地维护。
+- 2026-12-15 的 16 项本地检查中有 11 项通过，改前和改后输出一致。文档可达性、归属及开放项登记有既有缺口。查询的 285 项中有 175 项未登记。GitHub 状态与合入范围检查缺少本地缓存，无法判定。
+- 2026-11-14 历史路线图中的 #2716 原生树 43 节点 / 42 条归属边；当前保留 44 个相关 Issue、13 个交接节点 / 11 条关系及 7 条历史资源迁移合同关系。
+- 各项状态和硬件结论保留各自的观察日期。父子归属与执行先后分别记录。
 - 2026-11-14 快照的 16 项文档守卫通过；桌面 1500 与窄屏 390 的五个视图及交互通过。模型节点回流、模型下一步回流、遗漏四方向的三项负对照均被拒绝。
 - 历史目标继续保留原归属，不恢复 RA / DS / EX 本地实施轨。全仓元数据登记只防遗漏，不扩大当前维护范围。
 - `.docs` 保持单一、gitignored；本目录是导出备份。来源和发布哈希见 [清单](SOURCE-MANIFEST.json)。
@@ -73,6 +75,7 @@
 - [review/pr-2635.md](review/pr-2635.md)
 - [l3plus-design.md](l3plus-design.md)
 - [review/track-2716.md](review/track-2716.md)
+- [review/issue-map-2716.zh.html](review/issue-map-2716.zh.html)
 - [goal-sources.json](goal-sources.json)
 - [review/ra-handoff.md](review/ra-handoff.md)
 - [review/qwen-handoff.md](review/qwen-handoff.md)

@@ -231,7 +231,8 @@ a{color:inherit}
 <div class="eyebrow"><span>架构设计</span><i></i>Worker L3+ 与 L2 通信</div>
 <h1>Simpler 如何管理复杂度</h1>
 <p class="lead">每多一种通信后端，应用、Worker 和调度器要多学几条规则？<br class="wide">理想情况下，只有平台适配器需要理解新后端。调用者沿用原有接口和判断规则。</p>
-<div class="meta">设计建议 <span>·</span> 源码基线 <a href="https://github.com/hw-native-sys/simpler/tree/1eb879dd717595d685f0b8549407055feefdfa46">main 1eb879dd7</a> <span>·</span> 2026-12-13</div>
+<div class="meta">设计建议 <span>·</span> 部署与通信案例 <a href="https://github.com/hw-native-sys/simpler/tree/1eb879dd717595d685f0b8549407055feefdfa46">main 1eb879dd7</a> <span>·</span> 2026-12-13</div>
+<div class="meta"><a href="#copy-review">Copy 评审</a> <span>·</span> <a href="https://github.com/hw-native-sys/simpler/tree/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e">main 96a7e26f4</a> <span>·</span> 2026-12-15</div>
 </header>
 
 <section id="impact">
@@ -360,6 +361,23 @@ a{color:inherit}
 <tr><th><a href="https://github.com/hw-native-sys/simpler/issues/2724">#2724</a><br>多机部署</th><td data-col="应保持的行为">同一逻辑树换部署，注册、提交、回执和退出的语义一致。</td><td data-col="怎样暴露错误">让部分目标注册失败或断开会话，核对回滚、过期回执、进程退出与资源释放。跨机结论用真实双机验证。</td></tr>
 </tbody></table></div>
 <p>建议在 CI 中检查模块依赖和跨语言常量，用同一套参数化用例覆盖声明支持的组合，验证不支持的组合能在产生副作用前明确拒绝。测试使用<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/testing.md#L26-L37">握手和可观测状态</a>建立顺序，超时仅作等待上限。例如 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/tests/st/a5/host_build_graph/async_completion/test_oracle_negative_control.py#L60-L94">HBG 漏登记负对照</a> 专门检查提前消费。性能单独量，在相同负载下比较端到端延迟、带宽、可重叠的有效计算、进程和线程 CPU 时间、AICPU 占用及工作区峰值。</p>
+<h3 id="copy-review">评审一笔 Copy，怎样判断模块边界？</h3>
+<p><strong>设计建议</strong>　基础字节拷贝归 Memory。调用者给出源和目标区间，声明何时需要结果。需要对端身份、远端注册或成员协作时，Communication 提供相应上下文。两者复用 Platform 的搬运实现。一次普通拷贝不应隐式要求其他成员参与建域。</p>
+<div class="example">
+<div class="caption">主线实例 · 同一个 SDMA 引擎 <small>2026-12-15 · main 96a7e26f4</small></div>
+<div class="traces">
+<div><b>单卡内核搬运</b><p>A2/A3 的测试内核在同一块 GM 内从 <code>data</code> 复制到 <code>data + 1024</code>。内核从 Worker 取得按需启用的工作区。</p></div>
+<div><b>通信域使用引擎</b><p>A5 的多个域可以共享通信器持有的 SDMA 工作区。跨卡操作还要取得可用的对端窗口映射。</p></div>
+</div>
+<div class="refs"><a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/tests/st/a2a3/tensormap_and_ringbuffer/kernel_validation/kernels/complex.cpp.in#L71-L92">单卡用例</a>　<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/common/worker/chip_worker.h#L131-L145">Worker 工作区</a>　<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/a5/platform/onboard/host/comm_hccl.cpp#L994-L1000">通信器工作区</a>　<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/docs/comm-domain.md#L962-L966">对端映射</a></div>
+</div>
+<p>审查新增搬运路径的 PR，先问谁持有资源、谁必须在场，再检查下列三项。</p>
+<div class="rulelist">
+<div><b>谁有权执行？</b><span>Memory 核对存储身份、范围、有效期和本进程映射。Communication 核对所用的对端关系及注册。Platform 验证实际提交进程、设备上下文和引擎能否执行这次读写。L3 委托 L2 成功，只能证明 L2 路径可用。</span></div>
+<div><b>要装载哪些库？</b><span>让无卡 CPU 服务器上的 L3 在独立进程中完成 Host 拷贝，再按需启用 CPU 通信。检查实际装载的库，确保两条路径都能脱离 NPU 计算栈。另用单卡任务检查基础 ACL 拷贝是否被可选通信库阻断。</span></div>
+<div><b>完成能证明什么？</b><span>控制引擎的完成信号。源仍在读取时禁止复用，目标尚不可见时阻止后继消费，最后一次访问结束前保持相关注册有效。放行后验证数据和边界。另在发出后注入登记失败，按<a href="#contract">第 02 节</a>核查排空和重试，防止换后端重复写入。</span></div>
+</div>
+<p class="note"><b>待拍板</b>公共 Copy 的入口与异步返回形式、可选引擎的装载粒度仍需确定。评审依据见<a href="communication-architecture.zh.html#copy-contract">拷贝语义与访问条件</a>和<a href="communication-architecture.zh.html#deployment-matrix">部署验收矩阵</a>。</p>
 <h3>记录三项能从代码里查到的成本</h3>
 <p>对照同类后端的接入，记录<strong>调用者新增的必填参数、重复判断同一规则的模块、按后端名称分支的调度路径</strong>。例如接入一种等价传输库，如果四类调用者各多出一个库名判断，即使每个函数都更短，维护成本也上升了。若确有新的可见性保证，就把它写成独立能力并给出测试。</p>
 <h3>一份可以直接用于 PR 的清单</h3>

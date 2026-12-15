@@ -1,12 +1,12 @@
 {
-  "published": "2026-12-13",
-  "branch_base": "155d79b9c4bca33bebc2d518cc8823486f884302",
+  "published": "2026-12-15",
+  "branch_base": "6fe65108c309d187a761844c3c594abd74193524",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "track2716_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "numbering_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "source_root": ".docs",
-  "scope": "Single roadmap entry with inline dependency graph for Worker L3+ four directions; folded historical evidence; original source observation dates retained",
+  "scope": "Worker L3+ 设计快照。拷贝语义、部署与评审建议按章节标注基线。Issue 分工为讨论稿，历史路线图另保留原观察日期。",
   "files": [
     {
       "path": "cpu-npu-shared-memory.md",
@@ -206,8 +206,8 @@
     },
     {
       "path": "communication-architecture.zh.html",
-      "source_sha256": "48b245fbec1b63238cd00dc818f73ca65b0497ed2c984582f12c154b3f505646",
-      "published_sha256": "cbd22ccd263f7727993d71d883d2ce682f86a9ca3ee38bc7dcd124a859e8f1d3",
+      "source_sha256": "bdd8549af794ac380242ec3219a56332ab7ee21de091818c726f4e8369001ed3",
+      "published_sha256": "689024d970be5a525b0e9c9d0ff9fd3e80ff93bbdd496be0b703e2bc593e117f",
       "source_baseline": "d805d5a6721b32ab4cec6be075fd8fa567415fd1",
       "observed_on": "2026-12-09",
       "hardware_retested": false,
@@ -216,18 +216,40 @@
         "total": 16,
         "pre_existing_failures": 5
       },
-      "export_scope": "公开副本已移除内部通信方向索引及分工说明。",
-      "revision_date": "2026-12-13",
-      "chapters_4_5_baseline": "2a5089a60c516bab1871eb1c3f928a3518524917"
+      "export_scope": "移除内部方向索引与本地进展页链接。",
+      "revision_date": "2026-12-15",
+      "chapter_4_baseline": "2a5089a60c516bab1871eb1c3f928a3518524917",
+      "section_5_1_baseline": "28df3a08737af093158a3ed4b477a956445dcf14",
+      "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e"
     },
     {
       "path": "managing-complexity.zh.html",
-      "source_sha256": "bf5ae09fcda57692284547e2b0330928ced1afb2de9e3e0079e7a54723e01998",
-      "published_sha256": "bf5ae09fcda57692284547e2b0330928ced1afb2de9e3e0079e7a54723e01998",
+      "source_sha256": "bbe73bad06e7783cb9f6baa21e99798252e819289cb29b7b9abcfde9e55c6461",
+      "published_sha256": "bbe73bad06e7783cb9f6baa21e99798252e819289cb29b7b9abcfde9e55c6461",
       "source_baseline": "1eb879dd717595d685f0b8549407055feefdfa46",
       "observed_on": "2026-12-13",
       "hardware_retested": false,
       "example_revision": "a7e86607e1b93f7014bda2cf11885c8404fe8bd8",
+      "local_board_guard_summary": {
+        "passed": 11,
+        "total": 16,
+        "pre_existing_failures": 5
+      },
+      "revision_date": "2026-12-15",
+      "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e"
+    },
+    {
+      "path": "review/issue-map-2716.zh.html",
+      "source_baseline": "60b2dcd93070a37ba2495a3b44288978a328195a",
+      "observed_on": "2026-12-15",
+      "tree_observed_at": "2026-12-15T14:51:00+08:00",
+      "open_issue_observed_at": "2026-12-15T14:59:00+08:00",
+      "export_scope": "保留 GitHub 归属及讨论建议。内部任务索引仅限本地。",
+      "source_sha256": "b7b64490219ccc630b7367e89d32495d6af976b8189e4e284de88f031d487bfb",
+      "published_sha256": "da2eb39df30e2e1347ebedb11db481ecadf05a024a5533715c5357124f2289e2",
+      "revision_date": "2026-12-15",
+      "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
+      "hardware_retested": false,
       "local_board_guard_summary": {
         "passed": 11,
         "total": 16,
@@ -309,14 +331,20 @@
   "doc_checks": {
     "passed": 11,
     "total": 16,
-    "observed_on": "2026-12-13",
+    "observed_on": "2026-12-15",
     "pre_existing_failures": [
       "doc-reachability",
       "gh-state",
       "merged-coverage",
       "open-coverage",
       "single-owner"
-    ]
+    ],
+    "comparison": "16 项检查的输出与改前一致。文档可达性、归属、开放项登记有缺口，GitHub 状态和合入登记缺少本地元数据。",
+    "prior_open_inventory": {
+      "queried": 285,
+      "registered": 110,
+      "missing": 175
+    }
   },
   "pr_2893_review_head": "4f04c79446882dde96bb5b173bb7d584ef230afa",
   "pr_2893_merge": "37c2ad5e1e083c9e805e24c002702423eef61c18"
