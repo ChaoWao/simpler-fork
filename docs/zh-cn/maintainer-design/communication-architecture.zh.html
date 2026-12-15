@@ -148,7 +148,22 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
 .context summary { cursor: pointer; color: var(--blue); width: fit-content; }
 .draft { display: inline-block; font-size: .86rem; color: #885319; padding: .18rem .52rem; border-radius: .3rem; vertical-align: middle; background: #fff1d9; }
 .outline > h3 { margin-top: 1.1rem; }
-  #ch5 .brief, #ch6 .brief { padding: .85rem 1rem; background: #eff7f6; border-left: 3px solid #39756f; line-height: 1.7; margin: .65rem 0; }
+  .domain-paths { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; margin:1rem 0; }
+  .domain-paths details { background:white; border:1px solid #cfdddf; border-top:4px solid #34716d; border-radius:9px; padding:.8rem 1rem; }
+  .domain-paths details:nth-child(2) { border-top-color:#5273a1; }
+  .domain-paths details:nth-child(3) { border-top-color:#a06f33; }
+  .domain-paths summary { cursor:pointer; font-weight:650; }
+  .domain-paths summary span { display:block; color:#355360; font-size:.94rem; margin-top:.48rem; font-weight:450; }
+  .domain-paths p { font-size:.94rem; line-height:1.7; margin-top:.65rem; }
+  .domain-paths summary:hover { color:#134c89; }
+  .domain-flow { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.55rem; margin:.8rem 0; text-align:center; line-height:1.6; }
+  .domain-flow div { padding:.66rem .8rem; border:1px solid #c8dcd9; border-radius:7px; background:#fff; }
+  .domain-flow .wide { grid-column:1/-1; background:#e6f1f2; }
+  .domain-flow span { display:block; font-size:.94rem; color:#375763; }
+  .domain-flow .lane { text-align:left; border-left:4px solid #337b73; }
+  .domain-flow .lane + .lane { border-left-color:#5273a1; }
+  @media(max-width:760px) { .domain-flow,.domain-paths { grid-template-columns:1fr; } }
+  #ch4 .brief, #ch5 .brief, #ch6 .brief { padding: .85rem 1rem; background: #eff7f6; border-left: 3px solid #39756f; line-height: 1.7; margin: .65rem 0; }
   #ch5 code { overflow-wrap: anywhere; }
   #ch5 .copy-matrix th[scope=row] { width: 20%; }
   #ch5 .copy-matrix td { width: 40%; }
@@ -182,8 +197,8 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
 <header><div class="wrap"><span class="brand">simpler</span><span class="breadcrumb">通信架构</span></div></header>
 <nav class="chapter-nav" aria-label="章节"><div class="wrap"><a href="#ch1">第一章　物理架构</a><a href="#ch2">第二章　功能视角</a><a href="#ch3">第三章　组件视角</a>
 <a href="#ch4">第四章　通信域</a><a href="#ch5">第五章　Platform</a><a href="#ch6">第六章　Runtime</a></div></nav>
-<main class="wrap"><div class="guide-title"><h1>通信架构与访问能力</h1><p>讨论稿 · 2026-12-15　<span>前三章实现基线 <code>d805d5a6</code>　第四章 <code>2a5089a6</code>　§5.1 <code>28df3a087</code>　拷贝与部署 <code>96a7e26f4</code></span></p>
-  <p class="scope">本文聚焦 <strong>Simpler 建域、链路和引擎能力</strong>。前三章从平台拓扑、访问任务和组件三个角度说明数据如何传输。第四至第六章讨论域、平台与执行时序。可直接查看<a href="#copy-contract">拷贝接口</a>、<a href="#deployment-matrix">无卡部署</a>和<a href="#s6-2">完成条件</a>。</p>
+<main class="wrap"><div class="guide-title"><h1>通信架构与访问能力</h1><p>讨论稿 · 2026-12-15　<span>前三章实现基线 <code>d805d5a6</code>　§5.1 <code>28df3a087</code>　建域、拷贝与部署 <code>96a7e26f4</code></span></p>
+  <p class="scope">本文聚焦 <strong>Simpler 建域、链路和引擎能力</strong>。前三章从平台拓扑、访问任务和组件三个角度说明数据如何传输。第四至第六章讨论域、平台与执行时序。可直接查看<a href="#comm-boundary">职责图</a>、<a href="#engine-boundary">引擎资源</a>、<a href="#copy-contract">拷贝接口</a>、<a href="#deployment-matrix">无卡部署</a>和<a href="#s6-2">完成条件</a>。</p>
 </div><section id="ch1" class="chapter"><h2>第一章　平台与物理互联架构</h2>
   <div class="page-head">
     <div>
@@ -221,17 +236,56 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
 <section class="chapter" id="ch3"><h2>第三章　架构视角：以组件为中心</h2><p class="intro">对每个组件先问 X 实际能访问哪块内存、经过什么链路，再问谁是直接触发者 Y。Worker 的部署决定发起代码所在位置；Buffer 描述所用存储；可达的链路、映射或注册共同决定这次操作能否执行。</p><nav class="localnav" aria-label="按组件查找"><a href="#s3-1">3.1 Host CPU</a><a href="#s3-2">3.2 AICPU</a><a href="#s3-3">3.3 AICore / MTE</a><a href="#s3-4">3.4 SDMA</a><a href="#s3-5">3.5 URMA</a><a href="#s3-6">3.6 CCU</a><a href="#s3-7">3.7 RoCE 网卡</a></nav><h3 id="s3-1"><span class="sec-no">3.1</span> Host CPU</h3><dl class="roles"><dt>X 能访问什么</dt><dd>通过本进程可解引用的 Host 地址执行 LD/ST。目标可以是本进程的 DDR，或该平台已映射到本进程的 GM。</dd><dt>谁触发 X</dt><dd>CPU 指令由执行它的线程发起。记录进程与卡的关系：持卡 L2、管理它的 L3，或其他进程。Host 提交拷贝或 verbs 时，实际搬运交给相应引擎。</dd></dl><p class="refs">相关功能　<a href="#s2-1-1">§2.1.1</a>、<a href="#s2-1-2">§2.1.2</a>、<a href="#s2-7-1">§2.7.1</a></p><h3 id="s3-2"><span class="sec-no">3.2</span> AICPU</h3><dl class="roles"><dt>X 能访问什么</dt><dd>对其地址空间中可达的窗口执行 LD/ST。950 UB 提供对端同步访存；本机 Host DDR 须有覆盖该内存类型的 AICPU 映射。</dd><dt>谁触发 X</dt><dd>AICPU 执行自身访存指令时即为 X。在 URMA 或 RoCE 路径中可担任提交者，在一些 simpler 路径中负责回收完成项。</dd></dl><p class="refs">相关功能　<a href="#s2-1-4">§2.1.4</a>、<a href="#s2-5-1">§2.5.1</a>、<a href="#s2-6-1">§2.6.1</a></p><h3 id="s3-3"><span class="sec-no">3.3</span> AICore / MTE</h3><dl class="roles"><dt>X 能访问什么</dt><dd>MTE2 把映射区间读入核内缓冲区，MTE3 将核内结果写出。目标区间取决于具体平台和映射，覆盖本机 Host 页及部分对端 HBM 窗口。</dd><dt>谁触发 X</dt><dd>核内指令触发 MTE。AIV 也可以给独立的 SDMA、URMA、CCU 或网卡提请求；这些请求的搬运能力记录在对应组件下。</dd></dl><p class="refs">相关功能　<a href="#s2-1-5">§2.1.5</a>、<a href="#s2-2-1">§2.2.1</a>、<a href="#s2-3-1">§2.3.1</a></p><h3 id="s3-4"><span class="sec-no">3.4</span> SDMA</h3><dl class="roles"><dt>X 能访问什么</dt><dd>按传输描述访问源、目的区间。相同的 PCIe 路由上，Host 页与对端 HBM 可以得到不同的结果；GET 与 PUT 各自校验。</dd><dt>谁触发 X</dt><dd>已有 AIV 提交异步 GET 的实例。若改用 Host Runtime 或 AICPU 提交，应明确实际采用的引擎与完成路径。</dd></dl><p class="refs">相关功能　<a href="#s2-1-6">§2.1.6</a>、<a href="#s2-4-1">§2.4.1</a></p><h3 id="s3-5"><span class="sec-no">3.5</span> URMA</h3><dl class="roles"><dt>X 能访问什么</dt><dd>异步操作使用已注册的内存段和队列。鲲鹏 Host 侧与 950 Device 侧各有自己的提交端，段、访问权限和上下文跟随相应端点。</dd><dt>谁触发 X</dt><dd>950 Device 侧可由 AICPU、AICore 或 STARS 提交；鲲鹏 Host 侧由持有相应资源的进程提交。按 GET/PUT 和完成项分别验收。</dd></dl><p class="refs">相关功能　<a href="#s2-1-3">§2.1.3</a>、<a href="#s2-1-7">§2.1.7</a>、<a href="#s2-5-1">§2.5.1</a>　·　<a href="https://public-download.obs.cn-east-2.myhuaweicloud.com/ascend/昇腾950%20NPU架构白皮书.pdf#page=30">950 架构白皮书 §4.6</a></p><h3 id="s3-6"><span class="sec-no">3.6</span> CCU</h3><dl class="roles"><dt>X 能访问什么</dt><dd>CCU 执行预置的通信程序，使用窗口地址、token 和通道，可对节点间搬运、同步或归约进行编排。simpler 的原生窗口是 Device 内存。</dd><dt>谁触发 X</dt><dd>在 simpler 中 Host 启动 mission，AIV 给已启动的程序写入参数并触发，CCU 执行并发布完成，AICPU 确认完成后释放依赖。</dd></dl><p class="refs">相关功能　<a href="#s2-1-8">§2.1.8</a>、<a href="#s2-2-1">§2.2.1</a>、<a href="#s2-5-1">§2.5.1</a>　·　<a href="https://github.com/hw-native-sys/simpler/blob/d805d5a6721b32ab4cec6be075fd8fa567415fd1/docs/design/ccu-native-abi.md#L267-L295">CCU 三事件协议</a></p><h3 id="s3-7"><span class="sec-no">3.7</span> RoCE 网卡</h3><dl class="roles"><dt>X 能访问什么</dt><dd>Device 侧网卡服务 Device SO；Host 侧网卡服务独立 Host RoCE。两种网卡分别登记哪些内存可注册、哪些能由本卡 DMA、对端如何寻址。</dd><dt>谁触发 X</dt><dd>Device 网卡路径可由 Host 经 AICPU 发起，也有 AIV 提交队列的实现。Host 网卡由 Host 程序通过 verbs 提交。触发者与收割完成队列的组件需分别记录。</dd></dl><p class="refs">相关功能　<a href="#s2-1-9">§2.1.9</a>、<a href="#s2-6-1">§2.6.1</a>、<a href="#s2-7-1">§2.7.1</a></p></section>
 
 <section class="chapter outline" id="ch4">
-  <h2>第四章　通信域的建立与生命周期 <span class="draft">待完善</span></h2>
-  <p class="intro">以两台机器上的 L2 互读 GM 为例，从选择成员到最后一次访问结束，逐步说明谁持有哪些资源、何时可以释放。</p>
-  <h3 id="s4-1"><span class="sec-no">4.1</span> 建域者、域成员与窗口访问者</h3>
-  <p><strong>谁参与数据通信？</strong> L3 或 L4 可以发起建域。当前 <a href="https://github.com/hw-native-sys/simpler/blob/2a5089a60c516bab1871eb1c3f928a3518524917/docs/comm-domain.md#L45-L52">CommDomain</a> 按选中的 L2 设备排列 rank。例如，L4 选择两个 L3 各自管理的四张卡，共有八个设备 rank。L3 的编号用于定位设备，MPI rank 用于标识控制进程，两者都不决定域内编号。</p>
-  <p><strong>什么情况下不需要建域？</strong> 仅向远端 L3 派发编排任务时，Worker 会话即可完成注册和调度。<a href="https://github.com/hw-native-sys/simpler/blob/2a5089a60c516bab1871eb1c3f928a3518524917/python/simpler/remote_l3_session.py#L353-L364">RemoteCallable</a> 按模块和函数限定名在目标进程导入。注册成功只说明能找到函数，访问数据还要检查映射或注册。</p>
-  <p><strong>Host 能访问什么？</strong> 例如 A5 的 <a href="https://github.com/hw-native-sys/simpler/blob/2a5089a60c516bab1871eb1c3f928a3518524917/docs/comm-domain.md#L161-L178">Host 窗口</a>由 L2 分配，L3 借用共享内存映射。<a href="https://github.com/hw-native-sys/simpler/blob/2a5089a60c516bab1871eb1c3f928a3518524917/docs/comm-domain.md#L319-L341">全局域的 Host 访问者</a>也不占设备 rank。对照 <a href="#s2-1-1">§2.1.1 的两个 Host 进程</a>区分可达性与实际访问权限。</p>
-  <p><strong>待讨论。</strong> 两个 L3 之间传数据，哪些场景只需点对点连接和已注册窗口？哪些操作要求 CPU 作为独立成员参加集合通信？若需要 CPU 与 NPU 混合成组，逐项定义成员、可访问区间和完成条件。</p>
-  <h3 id="s4-2"><span class="sec-no">4.2</span> 建域与窗口注册</h3>
-  <p>从单机到跨机，谁分配窗口、交换描述符、完成映射或注册？分别以 <a href="#s2-5">SU 读取对端窗口</a>和 <a href="#s2-6">SO 网卡传输</a>为例，说明每一端收到哪些信息后才能发起首次访问。</p>
-  <h3 id="s4-3"><span class="sec-no">4.3</span> 复用、退出与回收</h3>
-  <p>跨 Run 复用时哪些资源随域保留？某个成员建域失败、提前退出或仍有请求在执行时，谁停止接收新请求，怎样确认可以解除映射、注销并释放窗口？</p>
+  <h2>第四章　谁需要建域，谁负责释放？ <span class="draft">主线证据与设计建议</span></h2>
+  <p class="intro">同样是 L3 要读一块数据，可能只需映射一段内存，也可能要和对端协商，还可能要求一组设备共同建立窗口。选择依据是参与者需要共同维护什么状态。</p>
+  <nav class="localnav" aria-label="按通信职责查找"><a href="#comm-boundary">职责图</a><a href="#s4-1">参与者</a><a href="#s4-2">共享与建域</a><a href="#s4-3">发布与退出</a><a href="#engine-boundary">引擎资源</a></nav>
+  <h3 id="comm-boundary">建议的 Platform 职责图</h3>
+  <p><strong>Communication 应独立负责参与者之间的关系。</strong> 点对点路径可以只维护会话和对端信息。需要共同解释成员次序、窗口和有效期时，再建立 CommDomain。Engine 负责执行操作，供内存访问与通信共用。模块可以先在同一个库内实现。</p>
+  <div class="domain-flow" role="group" aria-label="逻辑职责与依赖方向">
+    <div class="wide"><b>Worker / Runtime　选择执行位置，管理任务依赖</b><span>↓ 交给实际执行进程，用请求结果决定何时放行后继</span></div>
+    <div class="lane"><b>Memory　单块存储</b><span>Buffer 身份、区间、导入与持有期限。基础 Copy 使用已有访问条件。</span></div>
+    <div class="lane"><b>Communication　参与者关系</b><span>对端、连接、成员次序、域代次、窗口发布与集体退出。向 Memory 借用有效存储。</span></div>
+    <div class="wide"><b>↓ 需要搬运时，共用 Engine 提交与完成接口</b><span>引擎使用准备好的映射、注册或队列，报告执行结果。单卡计算可以直接使用本卡 SDMA。</span></div>
+    <div class="wide"><b>Core 提供 Host 基础能力　·　Device 与 Compute 按部署加载</b><span>上图表示职责与调用关系。每个进程需要装载哪些组件，见<a href="#deployment-matrix">部署矩阵</a>。</span></div>
+  </div>
+  <p class="refs">按场景展开看最小要求。以下为设计选择，具体平台支持范围见各节的主线证据。</p>
+  <div class="domain-paths">
+    <details><summary>本机共享<span>L3 读另一进程的 Buffer<br>只需一份有效的本地映射或委托</span></summary><p>先确认持有者与可用区间，再在执行进程导入。若 L3 无法直接访问，可委托持卡 L2。导入者结束访问后归还使用权，无需定义域内 rank。</p></details>
+    <details><summary>点对点传输<span>两个 L3 传一段数据<br>需要对端身份和可用传输路径</span></summary><p>按后端需要建立连接、注册内存段、交换对端描述并约定完成。若具体实现依赖专用域，适配器须显式准备该域。两台机器协调任务本身只要求 Worker 控制连接。</p></details>
+    <details><summary>成员协作<span>多个 L2 按 rank 访问窗口<br>需要各方一致的域视图</span></summary><p>明确有序成员、窗口范围、配置和代次，全部就绪后发布。即使只有两个成员，只要内核按共同约定的 rank 与偏移寻址，就需要保留相应的域语义。</p></details>
+  </div>
+  <h3 id="s4-1"><span class="sec-no">4.1</span> 谁是成员，谁只是访问者？</h3>
+  <p><strong>主线 <code>96a7e26f4</code></strong>　<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/worker.py#L11938-L11995">L3 选择逻辑芯片 Worker，L4 选择节点与芯片的组合</a>。<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/docs/comm-domain.md#L45-L52">成员列表顺序决定域内 rank</a>。L4 选择两个 L3 管理的八张卡时，八张卡构成设备域。MPI rank 标识进程，Worker ID 定位任务，二者都不能直接充当域内 rank。</p>
+  <p>例如，A5 的 <a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/docs/a5-host-comm-domain.md#L3-L12">Host 源域</a>把窗口放在 Host DDR，CPU 能填写数据，域成员仍为设备。全局域的<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/worker.py#L13458-L13473">Host 访问记录</a>还可能没有可用的访问后端。<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/remote_l3_session.py#L273-L281">远端函数可导入</a>只解决执行入口问题。以上三者均不足以证明任意 CPU 与 NPU 可混合编组。</p>
+  <h3 id="s4-2"><span class="sec-no">4.2</span> 单块共享和多成员窗口能复用什么？</h3>
+  <dl class="roles">
+    <dt>单块共享</dt><dd><a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/tests/ut/py/test_worker/test_sub_tensor_args.py#L251-L276">CPU 子进程测试</a>把共享区间的四个值从 5 改为 6，父进程读回。设备端的<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/worker.py#L15620-L15631">同机 Buffer 导出</a>保留原分配，由消费进程自行导入设备地址。这两种路径都可以独立于成员域。</dd>
+    <dt>域中借一块</dt><dd><a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/worker.py#L12585-L12598">保留的 A3 Fabric 域</a>可按成员导出单个窗口。外部进程获得这个窗口的使用权，域成员列表保持不变。释放外部映射后还要归还这次导出。</dd>
+    <dt>共用机制</dt><dd>两种设备导出各有<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/buffer_export.py#L156-L205">导入入口</a>，复用<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/buffer_export.py#L135-L153">地址与关闭逻辑</a>。先让外部访问和注册结束，再解除映射、归还借用。关闭失败时保留源存储和未清理的资源。</dd>
+    <dt>域额外负责</dt><dd><a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/comm_domain.py#L36-L60">域标识、代次和配置</a>使各方能确认正在使用同一组窗口。A5 设备域 <code>[1, 2]</code> 与 <code>[2, 1]</code> 中芯片 1 的 rank 分别为 0 和 1。<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/docs/comm-domain.md#L660-L665">即使芯片相同</a>，也不能据此复用对端表和队列。</dd>
+  </dl>
+  <h3 id="s4-3"><span class="sec-no">4.3</span> 建域何时成功，退出需要什么证据？</h3>
+  <p><strong>主线实例 · L4 全局域</strong>　各参与端准备窗口与描述符，按成员顺序汇总并导入，全部成功后再发布。<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/docs/comm-domain.md#L247-L261">普通路径分阶段协商</a>，<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/worker.py#L14312-L14325">完整 MPI 组可以在组内交换</a>。<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/worker.py#L14406-L14419">回滚失败</a>时保留未能回收的窗口。退出时<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/worker.py#L14518-L14538">先通知全体解除映射，再通知释放</a>，第一阶段失败会阻止第二阶段。</p>
+  <p><strong>适用范围</strong>　<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/global_comm_domain.py#L204-L218">这个全局入口</a>接受模拟配置和实卡 A2/A3 平台的 <code>a3-fabric-v1</code> 配置。A5 的 L3 本机域另有实现。<a href="https://github.com/hw-native-sys/simpler/issues/3315">#3315</a> 跟踪 A5 跨 L3 的设备窗口，<a href="https://github.com/hw-native-sys/simpler/issues/3623">#3623</a> 关注复用既有 KV Buffer。两项分别验收。</p>
+  <p><strong>两个可观察的状态</strong>　只有创建域的 Worker 负责释放。<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/task_interface.py#L1454-L1473"><code>released</code> 表示已受理释放，<code>freed</code> 表示 Worker 已确认物理回收</a>。同一个 Run 中前者可能为真，后者仍为假。<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/tests/ut/py/test_comm_domain.py#L1056-L1077">回收失败用例</a>还检查 Worker 退出后是否继续记录未完成的清理。</p>
+  <div class="brief"><strong>设计建议</strong>　先拒绝新的访问，再等在途操作和外部借用结束。确认各端不再访问后，按实际依赖解除映射、销毁通道、注销并归还存储。借用已有 Buffer 时，域只能归还借用，由原持有者决定何时释放。</div>
+  <h3 id="engine-boundary"><span class="sec-no">4.4</span> 注册、通道和队列由谁管理？</h3>
+  <p><strong>设计建议</strong>　谁决定这份资源还能否被借用，谁就负责它的寿命。后端封装厂商调用，实际执行注册、建连和拆除。Runtime 只借用本次请求所需的资源，等待完成并归还。可复用的引擎接口独立于建域流程，不要求每个引擎各有一套对外对象或一个动态库。</p>
+  <dl class="roles">
+    <dt>SDMA</dt><dd>本卡搬运可从 Worker 取得工作区，A5 通信域可以共享<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/a5/platform/onboard/host/comm_hccl.cpp#L994-L1000">基础通信器的 SDMA 工作区</a>。销毁一个域时仍需保证其他域可用。详见<a href="#s5-3">三类引擎的访问条件</a>。</dd>
+    <dt>A5 URMA</dt><dd>L2 Host 为每个域创建<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/a5/platform/onboard/host/comm_hccl.cpp#L1101-L1127">独立 HCCL 子通信器</a>，由它持有注册和通道。域向 PTO 提供本地窗口、队列参数与<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/a5/platform/onboard/host/comm_hccl.cpp#L1128-L1149">工作区存储</a>。统计成本时还要计算<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/docs/comm-domain.md#L739-L745">HCCL 持有的队列内存</a>。HBG 的 Run 单独借用队列，<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/common/platform/onboard/host/c_api_shared.cpp#L2789-L2794">匹配本代的排空报告</a>允许归还队列，<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/common/platform_comm/urma_run_lease.h#L35-L57">输出拷回</a>仍需持有域存储。</dd>
+    <dt>A5 RDMA</dt><dd>HNS1825 路径中，Simpler 按域提供<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/a5/platform/onboard/host/comm_hccl.cpp#L1673-L1702">窗口、对端网络参数和队列对数量</a>。<a href="https://github.com/hw-native-sys/pto-isa/blob/b226bae3f4908b808f460882563df14c4d11b01f/pkg_inc/pto/comm/async/rdma/backends/hns_1825/hns_1825_workspace_manager.hpp#L117-L128">PTO 的 HCOMM 后端</a>在 Host 建端点、注册窗口、为每个对端建通道，并把队列和内存段信息交给设备。<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/docs/comm-domain.md#L971-L985">网卡执行远端访问</a>，AIV 提交，TMR 的 AICPU 按<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/docs/comm-domain.md#L998-L1011">队列对和目标进度</a>观察完成。这条路径无法证明无卡 CPU 服务器主动传输已通过。</dd>
+  </dl>
+  <p class="refs">以上两条 A5 路径分别需要<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/a5/platform/onboard/host/comm_hccl.cpp#L2423-L2430">专用域</a>。实际提交方取决于可用的执行上下文和队列。Host 发起 URMA 访问本机 GM 的独立目标见<a href="#s2-1-3">§2.1.3</a>。</p>
+  <h4 id="domain-cleanup">评审要点 · 提交完成、队列排空和成功释放要分别取证</h4>
+  <p>A5 URMA 在释放前<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/a5/platform/onboard/host/comm_hccl.cpp#L1177-L1187">检查在途借用和队列</a>，无法确认回收时<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/a5/platform/onboard/host/comm_hccl.cpp#L3134-L3154">保留资源并停止接收新请求</a>。RDMA 的完成队列可以证明指定操作的进度，但不能替代资源释放回执。</p>
+  <p>在 Simpler <a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/pto_isa.pin#L1">锁定的 pto-isa 版本</a> <code>b226bae3f</code>，A5 RDMA 释放路径调用<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/a5/platform/onboard/host/comm_hccl.cpp#L1219-L1226">工作区销毁接口</a>。<a href="https://github.com/hw-native-sys/pto-isa/blob/b226bae3f4908b808f460882563df14c4d11b01f/include/pto/comm/workspace.hpp#L351-L376">DestroyWorkspace</a> 没有返回值，<a href="https://github.com/hw-native-sys/pto-isa/blob/b226bae3f4908b808f460882563df14c4d11b01f/pkg_inc/pto/comm/async/rdma/backends/hns_1825/hns_1825_workspace_manager_lifecycle.hpp#L48-L52">析构函数</a>丢弃了 <a href="https://github.com/hw-native-sys/pto-isa/blob/b226bae3f4908b808f460882563df14c4d11b01f/pkg_inc/pto/comm/async/rdma/backends/hns_1825/hns_1825_workspace_manager_lifecycle.hpp#L139-L167">Finalize 对通道、注册和端点汇总的结果</a>。上层仅凭该调用返回无法判断每项清理都成功。这说明上层缺少清理结果，实际是否发生泄漏需要运行证据。</p>
+  <div class="brief"><strong>建议补的验收</strong>　分别模拟通道销毁失败、注销失败和端点清理失败。检查上层能否区分成功、仍在使用和无法确认三种结果。无法确认时禁止过早复用或释放底层存储。用实际完成信号驱动测试，避免按固定等待时长推断成功。</div>
+  <details class="context"><summary>依据、验证范围与待定事项</summary>
+  <p>2026-12-15 在主线 <code>96a7e26f4</code> 运行 50 个定向 CPU 与模拟测试，包含共享区间写回、<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/tests/ut/py/test_comm_domain.py#L370-L408">成员顺序与跨 Run 复用</a>、失败回收、<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/tests/ut/py/test_comm_domain.py#L1732-L1786">导出期间的释放限制</a>。包含模拟后端和替身，未据此验收真实网卡、多机和故障清理。</p>
+  <p>作为接口设计对照，<a href="https://openucx.github.io/ucx/api/latest/html/group___u_c_p___m_e_m.html">UCX</a> 分开处理本地内存映射和对端密钥解析，<a href="https://ofiwg.github.io/libfabric/main/man/fi_endpoint.3.html">libfabric</a> 将端点与完成队列绑定。这些资料只用于对照职责，不代表 Simpler 依赖这些库。</p>
+  <p><strong>待拍板</strong>　是否提供独立的点对点公共入口，是否确有需要 CPU 自身占用 rank 的集合操作，以及哪些后端应当独立装载。先用已有区间和访问者验证真实需求。详见<a href="review/issue-map-2716.zh.html#domain-owners">分工与验收</a>及<a href="managing-complexity.zh.html#domain-review">评审问题</a>。</p>
+  </details>
 </section>
 
 <section class="chapter outline" id="ch5">

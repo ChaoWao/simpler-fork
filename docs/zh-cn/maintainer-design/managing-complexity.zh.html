@@ -311,9 +311,14 @@ a{color:inherit}
 </div>
 <p>满足条件时可以<strong>映射同一份存储</strong>。只需要传值时，可以按约定<strong>显式复制</strong>。如果调用者要求共享，但接收方只能拿到副本，就<strong>拒绝并说明原因</strong>。这能避免“读到了初值，后续更新却看不见”的错误。</p>
 <p class="note"><b>回到 L3 读取 GM 的例子</b>　主线 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/python/simpler/comm_endpoints.py#L1052-L1100">Host 访问候选</a> 对同机共享内存可给出映射，对普通设备分配可给出由拥有方代拷。另有 <a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/l3-l2-orch-comm.md#L48-L55">共享通信区间</a>，L3 进程在板上通过 VMM 导入子进程的 GM 区间并用 ACL 拷贝字节。能导入、能复制和 CPU 能直接读写是三种不同保证。</p>
-<h3>建域只在需要成员关系时发生</h3>
+<h3 id="domain-review">建域只在需要成员关系时发生</h3>
 <p>L3 可以是域的创建者、Host 窗口的借用者或传输的发起者。主线普通通信域以芯片 Worker 为成员。比如有序列表 <code>[1, 0]</code> 里，逻辑子节点 1 的域内 rank 是 0。MPI rank 标识进程，由控制层维护。设备编号、Worker ID、MPI rank、域内 rank 分开映射。</p>
-<p>两个 L3 协调任务可以用控制消息。两个端点传一段已注册的内存，可以直接评估点对点路径。只有需要有序成员、共享窗口或集合通信时才引入相应的域。Host 发起传输或使用 Host DDR，均不足以证明任意 CPU 与 NPU 已能混编成域。</p>
+<p>两个 L3 协调任务可以用控制消息。两个端点传一段已注册的内存，可以直接评估点对点路径。需要共同维护有序成员、按 rank 解释窗口或执行集合操作时才引入相应的域。Host 发起传输或使用 Host DDR，均不足以证明任意 CPU 与 NPU 已能混编成域。</p>
+<div class="note"><b>评审时先问谁有权结束一项资源的使用。</b>外部进程借用域内一块窗口时，只需归还自己的映射。销毁域则要确认所有使用者已退出。若引擎工作区由多个域共用，关闭其中一个域也不能销毁其他域仍依赖的资源。</div>
+<details><summary>怎样审查一个新引擎的接入？</summary>
+<p>先画出存储持有者、连接或域的持有者和本次提交者。逐项标明谁创建、谁借用、什么信号允许归还。让一个域退出后，另一个域仍可完成传输。再让输出拷回晚于队列排空，检查内存能否一直保留。</p>
+<p>跨仓例子见<a href="communication-architecture.zh.html#domain-cleanup">A5 RDMA 的清理结果</a>。在 Simpler <code>96a7e26f4</code> 与对应的 pto-isa <code>b226bae3f</code> 中，调用销毁函数无法直接得知每项资源的清理结果。PR 应分别给出传输、排空和清理的证据。通过这三项来判断抽象能否复用，再按部署需求决定拆库。</p>
+</details>
 <details><summary>主线依据与必须保持的生命周期</summary>
 <p><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L45-L74">成员、域与复用</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L319-L341">Host 访问者</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/user/reference/python-api.md#L323-L328">等待与保活</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L263-L283">会话代次</a></p>
 <p><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L247-L261">跨节点建域</a> 先准备并导出，汇总后导入，全部成功才提交，失败则回滚。复用须匹配有序成员和配置。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L78-L107">域的释放</a> 先阻止新使用，再等已接纳的使用者结束，最后物理释放。Buffer 和域应遵守同一套寿命规则，登记表的数量由实现决定。</p></details>

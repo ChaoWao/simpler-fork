@@ -38,11 +38,13 @@
 <article><h3>② Worker 调度在哪里结束？</h3>
 <p>建议 <a href="https://github.com/hw-native-sys/simpler/issues/2724" target="_blank" rel="noopener">#2724</a> 统一 L3 和 L2 的本机与跨机执行。A 交付任务派发、回执、失败和退出。MPI 可以交换句柄，收到句柄的进程还要按 B 的规则导入。调度成功不能证明数据可读。</p>
 <small>例　<a href="https://github.com/hw-native-sys/simpler/issues/3319" target="_blank" rel="noopener">#3319</a> 跨机执行 · <a href="https://github.com/hw-native-sys/simpler/issues/3314" target="_blank" rel="noopener">#3314</a> 部署 · <a href="https://github.com/hw-native-sys/simpler/issues/3104" target="_blank" rel="noopener">#3104</a> 存储寿命</small></article>
-<article><h3>③ 访问一块内存就要建域吗？</h3>
+<article><h3 id="domain-owners">③ 访问一块内存就要建域吗？</h3>
 <p>建议 <a href="https://github.com/hw-native-sys/simpler/issues/2721" target="_blank" rel="noopener">#2721</a> 区分单块内存的导入和多成员共享窗口。前者确认目标进程能打开、使用和释放。后者还要约定成员、窗口和集体退出。两者都要记录谁持有原始存储。</p>
+<p>建议将 #3315 的有序设备窗口和 #3623 的已有 KV 存储分开验收。前者核对域内寻址及集体退出，后者核对原 Buffer 是否真正复用、传输结束后谁有权释放。<a href="../communication-architecture.zh.html#comm-boundary">查看职责图</a>。</p>
 <small>例　<a href="https://github.com/hw-native-sys/simpler/issues/3618" target="_blank" rel="noopener">#3618</a> Host 访问 GM · <a href="https://github.com/hw-native-sys/simpler/issues/3315" target="_blank" rel="noopener">#3315</a> 通信域 · <a href="https://github.com/hw-native-sys/simpler/issues/3623" target="_blank" rel="noopener">#3623</a> 已有 KV 池</small></article>
 <article><h3>④ 后端能力与 Runtime 语义如何分？</h3>
 <p>建议 <a href="https://github.com/hw-native-sys/simpler/issues/2722" target="_blank" rel="noopener">#2722</a> 内部明确两层。Platform 说明哪个引擎能走哪条链路、谁可触发、如何确认完成。Runtime 统一提交、失败、排空和回收，CCU 的两种协议需另作选择。</p>
+<p>建议在 #3351 的提交和完成检查之外，单独核对<a href="../communication-architecture.zh.html#domain-cleanup">销毁结果能否返回</a>。A5 RDMA 的接口缺口涉及 Simpler 和 pto-isa，跟踪归属待定。#3400 验证能力声明，无法代替清理验收。</p>
 <small><a href="https://github.com/hw-native-sys/simpler/issues/3400" target="_blank" rel="noopener">#3400</a> 能力声明 · <a href="https://github.com/hw-native-sys/simpler/issues/3351" target="_blank" rel="noopener">#3351</a> 异步执行 · <a href="https://github.com/hw-native-sys/simpler/issues/3406" target="_blank" rel="noopener">#3406</a> 提交失败 · <a href="https://github.com/hw-native-sys/simpler/issues/3147" target="_blank" rel="noopener">#3147</a> 与 <a href="https://github.com/hw-native-sys/simpler/issues/3546" target="_blank" rel="noopener">#3546</a> 协议选择</small></article>
 </div></section>
 <section id="copy-owners"><h2>一笔拷贝应由谁验收？</h2>

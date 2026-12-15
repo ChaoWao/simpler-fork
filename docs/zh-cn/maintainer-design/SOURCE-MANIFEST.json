@@ -1,12 +1,12 @@
 {
   "published": "2026-12-15",
-  "branch_base": "6fe65108c309d187a761844c3c594abd74193524",
+  "branch_base": "ef184122fe0c85da33229f788eb833235252a428",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "track2716_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "numbering_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "source_root": ".docs",
-  "scope": "Worker L3+ 设计快照。拷贝语义、部署与评审建议按章节标注基线。Issue 分工为讨论稿，历史路线图另保留原观察日期。",
+  "scope": "Worker L3+ 设计快照。通信域、资源归属、拷贝语义与部署方案按章节注明依据。Issue 分工为讨论建议。",
   "files": [
     {
       "path": "cpu-npu-shared-memory.md",
@@ -206,8 +206,8 @@
     },
     {
       "path": "communication-architecture.zh.html",
-      "source_sha256": "bdd8549af794ac380242ec3219a56332ab7ee21de091818c726f4e8369001ed3",
-      "published_sha256": "689024d970be5a525b0e9c9d0ff9fd3e80ff93bbdd496be0b703e2bc593e117f",
+      "source_sha256": "c6a12fea03bf1495f793f346327e8493b662da538ec6e6db6675dfc7865f5eeb",
+      "published_sha256": "2b0a2ecf33ddb6f31813fa0201570736284ec53dbab021080b76c4c9f1165048",
       "source_baseline": "d805d5a6721b32ab4cec6be075fd8fa567415fd1",
       "observed_on": "2026-12-09",
       "hardware_retested": false,
@@ -218,14 +218,16 @@
       },
       "export_scope": "移除内部方向索引与本地进展页链接。",
       "revision_date": "2026-12-15",
-      "chapter_4_baseline": "2a5089a60c516bab1871eb1c3f928a3518524917",
+      "chapter_4_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "section_5_1_baseline": "28df3a08737af093158a3ed4b477a956445dcf14",
-      "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e"
+      "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
+      "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
+      "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f"
     },
     {
       "path": "managing-complexity.zh.html",
-      "source_sha256": "bbe73bad06e7783cb9f6baa21e99798252e819289cb29b7b9abcfde9e55c6461",
-      "published_sha256": "bbe73bad06e7783cb9f6baa21e99798252e819289cb29b7b9abcfde9e55c6461",
+      "source_sha256": "4983d976b5c9e0d631a6ce1a60ce8a801bd4bd7681f7f6f9636e58a781f237c2",
+      "published_sha256": "4983d976b5c9e0d631a6ce1a60ce8a801bd4bd7681f7f6f9636e58a781f237c2",
       "source_baseline": "1eb879dd717595d685f0b8549407055feefdfa46",
       "observed_on": "2026-12-13",
       "hardware_retested": false,
@@ -236,7 +238,9 @@
         "pre_existing_failures": 5
       },
       "revision_date": "2026-12-15",
-      "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e"
+      "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
+      "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
+      "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f"
     },
     {
       "path": "review/issue-map-2716.zh.html",
@@ -245,8 +249,8 @@
       "tree_observed_at": "2026-12-15T14:51:00+08:00",
       "open_issue_observed_at": "2026-12-15T14:59:00+08:00",
       "export_scope": "保留 GitHub 归属及讨论建议。内部任务索引仅限本地。",
-      "source_sha256": "b7b64490219ccc630b7367e89d32495d6af976b8189e4e284de88f031d487bfb",
-      "published_sha256": "da2eb39df30e2e1347ebedb11db481ecadf05a024a5533715c5357124f2289e2",
+      "source_sha256": "6518acc2453dbda32aff40b53f5f8c1644eafd3e5d362b92caebf95fa0ac4162",
+      "published_sha256": "926c2f7bb54eb59181314dc4b0d1c1e995de22d735a8ca83625a97e0b7451e08",
       "revision_date": "2026-12-15",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "hardware_retested": false,
@@ -254,7 +258,9 @@
         "passed": 11,
         "total": 16,
         "pre_existing_failures": 5
-      }
+      },
+      "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
+      "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f"
     }
   ],
   "omitted_local_references": [
@@ -339,11 +345,16 @@
       "open-coverage",
       "single-owner"
     ],
-    "comparison": "16 项检查的输出与改前一致。文档可达性、归属、开放项登记有缺口，GitHub 状态和合入登记缺少本地元数据。",
+    "comparison": "改前、改后各 11 项通过。检查期间上游新增 #3650，开放项登记缺口增加一项。GitHub 状态与合入登记缺少本地元数据。",
     "prior_open_inventory": {
-      "queried": 285,
+      "queried": 286,
       "registered": 110,
-      "missing": 175
+      "missing": 176
+    },
+    "open_inventory": {
+      "queried": 287,
+      "registered": 110,
+      "missing": 177
     }
   },
   "pr_2893_review_head": "4f04c79446882dde96bb5b173bb7d584ef230afa",
