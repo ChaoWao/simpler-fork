@@ -1,6 +1,6 @@
 {
   "published": "2026-12-16",
-  "branch_base": "d7adcc353ca7d138b21ad11ebeeeb156dc7a0a17",
+  "branch_base": "9a505efe55a17c0d35535eaa53d30b56ed202d5f",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "track2716_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
@@ -206,8 +206,8 @@
     },
     {
       "path": "communication-architecture.zh.html",
-      "source_sha256": "d21da2560115f28557b43d24862e0d380b1753fe547acd65adc31a77cf78756d",
-      "published_sha256": "f62b1789c5fdc8107c7fcb7b183afc1a951d1c3745a7aa12e2850e4cbf9ea191",
+      "source_sha256": "f0892a346694e7b68a80dbec0c3192b17d00fccc791c701b078efa04161ce0fa",
+      "published_sha256": "424bb028903a2632c544f639225446d3844c6ca7843a0f35b79ec0e6b6219020",
       "source_baseline": "d805d5a6721b32ab4cec6be075fd8fa567415fd1",
       "observed_on": "2026-12-09",
       "hardware_retested": true,
@@ -247,15 +247,29 @@
         "worker_binding": "按主线时序与延后绑定各两次，均报告 map。CPU 读数分别为 731、0，ACL 均为 731。",
         "domain_region": "9 个用例定向复核通过，计数独立。隔离环境未注册 pytest timeout 标记。",
         "cpu_deployment": "本机 CPU 子进程、禁用原生 MPI 构建的单独绑定、Direct MPI 回环。未覆盖无卡服务器整包安装和跨机运行。",
-        "compared_main": "d4f074651356c4b2ba399f6c15181f78b6f09ae6"
+        "compared_main": "d4f074651356c4b2ba399f6c15181f78b6f09ae6",
+        "platform_modules": {
+          "baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24",
+          "observed_on": "2026-12-16",
+          "platform": "ARM64 CPython 3.10，装有 NPU 的主机，隔离环境",
+          "package_bytes": {
+            "default": 81650402,
+            "binding_only": 5810251,
+            "binding_after_default": 81650402
+          },
+          "process": "两种安装均执行本地 CPU 子进程并拒绝无芯片目标的芯片任务。模拟 L2 为装载对照。",
+          "device_runtime": "A2/A3 TMR Host 配置、链接、装载及符号替身。绑定来自 eba871485，绑定和公共 Worker 源码与主线相同。",
+          "limitations": "未执行新实卡内核、物理无卡机或跨机验证。A5 与设备侧 RDMA 依源码分析。"
+        }
       },
       "section_4_7_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "section_5_4_probe_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b"
+      "section_5_4_probe_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
+      "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24"
     },
     {
       "path": "managing-complexity.zh.html",
-      "source_sha256": "ef4b4c3a6aaa8bd4066eee654aac5a9e7b628578e697003e6057d1bb7fea574f",
-      "published_sha256": "ef4b4c3a6aaa8bd4066eee654aac5a9e7b628578e697003e6057d1bb7fea574f",
+      "source_sha256": "e9d6667c1e20206b2a1c15733b787ca274529acd32850aad57096f09bff19188",
+      "published_sha256": "e9d6667c1e20206b2a1c15733b787ca274529acd32850aad57096f09bff19188",
       "source_baseline": "1eb879dd717595d685f0b8549407055feefdfa46",
       "observed_on": "2026-12-13",
       "hardware_retested": true,
@@ -270,7 +284,8 @@
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
       "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "hardware_scope": "仅 A3 单卡 L3 与 L2 的 Region 握手、双进程 VMM 对照。详见通信架构 §4.6。"
+      "hardware_scope": "仅 A3 单卡 L3 与 L2 的 Region 握手、双进程 VMM 对照。详见通信架构 §4.6。",
+      "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24"
     },
     {
       "path": "review/issue-map-2716.zh.html",
@@ -279,8 +294,8 @@
       "tree_observed_at": "2026-12-16T14:56:00+08:00",
       "open_issue_observed_at": "2026-12-16T14:56:00+08:00",
       "export_scope": "保留 GitHub 归属及讨论建议。内部任务索引仅限本地。",
-      "source_sha256": "bcd0ebd4bfaf8652887871da102e4c0dcfde7c1d1251a231188a1084c7be9565",
-      "published_sha256": "cce06a10762db453d123783daa5ab72f1b0faffca3b5a05c782a65564375484b",
+      "source_sha256": "a88f78a4089c3cf061b836681ed4cd5c440de3d99a101d18871dab3f0b7c9eee",
+      "published_sha256": "384b1081a3128bc50f12d9dfa63e46bbe9ecd65ba1bf648c486baf48349024b9",
       "revision_date": "2026-12-16",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "hardware_retested": true,
@@ -296,7 +311,8 @@
       "tree_total": 80,
       "tree_open": 42,
       "open_issues": 174,
-      "unique_issues": 212
+      "unique_issues": 212,
+      "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24"
     }
   ],
   "omitted_local_references": [
@@ -381,16 +397,16 @@
       "open-coverage",
       "single-owner"
     ],
-    "comparison": "16 项中 11 项通过。检查前后同五项未通过。#3636 合入 main，开放项查询与缺口各减少一项。",
+    "comparison": "16 项中 11 项通过。检查前后五项未通过的结果及查询缺口相同。",
     "prior_open_inventory": {
-      "queried": 281,
+      "queried": 282,
       "registered": 110,
-      "missing": 171
+      "missing": 172
     },
     "open_inventory": {
-      "queried": 280,
+      "queried": 282,
       "registered": 110,
-      "missing": 170
+      "missing": 172
     }
   },
   "pr_2893_review_head": "4f04c79446882dde96bb5b173bb7d584ef230afa",

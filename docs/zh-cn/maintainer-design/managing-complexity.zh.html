@@ -315,7 +315,8 @@ a{color:inherit}
 <p><b>公共接口评审</b>　先检查调用者是否真的需要创建、传递或释放新对象。若 Worker 已经确定执行方，端点可以推导。若同一 Worker 下有多种部署，让用户选择实际参与者。对端由域内成员和区间表达。交换成员顺序再测一次，能发现把 Worker ID 当成域内 rank 的错误。见<a href="communication-architecture.zh.html#rank-example">交互例子</a>和<a href="communication-architecture.zh.html#public-objects">公共对象清单</a>。</p>
 <p><b>访问能力评审</b>　要求提交者说明谁写入、谁读回、哪个事件保证可见。<a href="communication-architecture.zh.html#binding-order">A3 对照</a>中，按主线顺序先绑定再申请区间，CPU 与 ACL 都读到 731。推迟绑定仍返回 map，CPU 却读到 0，ACL 读到 731。用事件断言初始化顺序，再让预期消费者检验实际值。分别验证通知、数据和关闭后的拒绝。</p>
 <p><b>公共对象评审</b>　让提交者演示交换成员顺序、释放借用句柄、跨 Run 复用各自会发生什么。<a href="communication-architecture.zh.html#domain-region">Domain 和 Region</a> 可共用注册与清理机制，各自保留寻址和释放规则。若只搬运已有区间，避免要求用户再创建一组成员。</p>
-<p><b>动态库评审</b>　要求写出少装哪一个库、哪个进程仍能独立完成什么任务。<a href="communication-architecture.zh.html#host-runtime-evidence">本机 CPU 子进程实测</a>验证了无需加载 NPU 运行库的路径。拆分前后都查二进制直接依赖、启动时必查的符号和真实进程装载记录。新库的依据是独立部署需要，Worker 层级本身不能决定库的数量。</p>
+<p><b>动态库评审</b>　先说清少装哪个库、哪个进程仍能独立完成什么任务。<a href="communication-architecture.zh.html#platform-modules">Platform 的模块分工</a>与动态库数量分开决定。无卡 L3 优先验收 Host 安装包。纯计算要脱离通信 SDK 时，再把设备通信后端设为可选。</p>
+<p><b>两个会误导评审的成功结果</b>　只构建 Python 绑定仍可能把旧运行库带入 <a href="communication-architecture.zh.html#host-package">wheel</a>。动态库可以打开，<a href="communication-architecture.zh.html#load-tests">后端必需的弱符号</a>却可能无法解析。要求干净与已有产物两种目录、完整与缺库两种部署对照。最后在同一进程中先计算、再建域传输、关域后继续计算。</p>
 <p>L3 可以是域的创建者、Host 窗口的借用者或传输的发起者。主线普通通信域以芯片 Worker 为成员。比如有序列表 <code>[1, 0]</code> 里，逻辑子节点 1 的域内 rank 是 0。MPI rank 标识进程，由控制层维护。设备编号、Worker ID、MPI rank、域内 rank 分开映射。</p>
 <p>两个 L3 协调任务可以用控制消息。两个端点传一段已注册的内存，可以直接评估点对点路径。需要共同维护有序成员、按 rank 解释窗口或执行集合操作时才引入相应的域。Host 发起传输或使用 Host DDR，均不足以证明任意 CPU 与 NPU 已能混编成域。</p>
 <div class="note"><b>评审时先问谁有权结束一项资源的使用。</b>外部进程借用域内一块窗口时，只需归还自己的映射。销毁域则要确认所有使用者已退出。若引擎工作区由多个域共用，关闭其中一个域也不能销毁其他域仍依赖的资源。</div>
