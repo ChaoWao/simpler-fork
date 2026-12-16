@@ -1,12 +1,12 @@
 {
-  "published": "2026-12-15",
-  "branch_base": "ef184122fe0c85da33229f788eb833235252a428",
+  "published": "2026-12-16",
+  "branch_base": "05fd7fd693847a8324f987eeef9f3ec41386d437",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "track2716_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "numbering_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "source_root": ".docs",
-  "scope": "Worker L3+ 设计快照。通信域、资源归属、拷贝语义与部署方案按章节注明依据。Issue 分工为讨论建议。",
+  "scope": "Worker L3+ 设计快照。公共对象、建域、区间访问、搬运与部署按章节注明源码和实测范围。Issue 分工为讨论建议。",
   "files": [
     {
       "path": "cpu-npu-shared-memory.md",
@@ -206,41 +206,64 @@
     },
     {
       "path": "communication-architecture.zh.html",
-      "source_sha256": "c6a12fea03bf1495f793f346327e8493b662da538ec6e6db6675dfc7865f5eeb",
-      "published_sha256": "2b0a2ecf33ddb6f31813fa0201570736284ec53dbab021080b76c4c9f1165048",
+      "source_sha256": "a3d5de67e004518544c5dc33d97c2505754d15059c7fb1c48a0a9eaaa2f8f083",
+      "published_sha256": "82e64ed91b89e78be8d9dcc037d4f0da2e4e5953febf5e55566e93f281ea09a4",
       "source_baseline": "d805d5a6721b32ab4cec6be075fd8fa567415fd1",
       "observed_on": "2026-12-09",
-      "hardware_retested": false,
+      "hardware_retested": true,
       "local_board_guard_summary": {
         "passed": 11,
         "total": 16,
         "pre_existing_failures": 5
       },
       "export_scope": "移除内部方向索引与本地进展页链接。",
-      "revision_date": "2026-12-15",
+      "revision_date": "2026-12-16",
       "chapter_4_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "section_5_1_baseline": "28df3a08737af093158a3ed4b477a956445dcf14",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
-      "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f"
+      "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
+      "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
+      "hardware_scope": "仅 A3 单卡 L3 与 L2 的 Region 握手、双进程 VMM 对照。详见通信架构 §4.6。",
+      "section_4_5_4_6_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
+      "verification": {
+        "test_date": "2026-12-16",
+        "device": "Ascend910_9392",
+        "cann": "9.3.0-beta.2",
+        "driver": "26.0.rc1",
+        "runtime": "tensormap_and_ringbuffer",
+        "cpu_and_sim": 76,
+        "driver_substitutes": 16,
+        "worker_region": "map 与强制 copy 分别通过三轮输出逐字节核对。",
+        "standalone_vmm": "计数器 CPU 映射与 ACL 互读不一致，四字节拷贝对照通过。",
+        "ci_merge": "46980261b69c6d6166afdcb9f4843625d54aa837",
+        "candidate_pr_heads": {
+          "3581": "9edee2437f9d8b251764f97cbb0778203cd74816",
+          "3419": "aff68bacda924151f459c809a027e384da0c93e4",
+          "3246": "3fe3752c0731dc36967b237f57fae1ac7ea15cae",
+          "2635": "05a058f9c85c59b0583be014813022fda5539c13"
+        }
+      }
     },
     {
       "path": "managing-complexity.zh.html",
-      "source_sha256": "4983d976b5c9e0d631a6ce1a60ce8a801bd4bd7681f7f6f9636e58a781f237c2",
-      "published_sha256": "4983d976b5c9e0d631a6ce1a60ce8a801bd4bd7681f7f6f9636e58a781f237c2",
+      "source_sha256": "6ade06c4c3b1d2a09dab78b623da98e517b68dbd2c1e7093e0cff3b70bfa9052",
+      "published_sha256": "6ade06c4c3b1d2a09dab78b623da98e517b68dbd2c1e7093e0cff3b70bfa9052",
       "source_baseline": "1eb879dd717595d685f0b8549407055feefdfa46",
       "observed_on": "2026-12-13",
-      "hardware_retested": false,
+      "hardware_retested": true,
       "example_revision": "a7e86607e1b93f7014bda2cf11885c8404fe8bd8",
       "local_board_guard_summary": {
         "passed": 11,
         "total": 16,
         "pre_existing_failures": 5
       },
-      "revision_date": "2026-12-15",
+      "revision_date": "2026-12-16",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
-      "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f"
+      "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
+      "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
+      "hardware_scope": "仅 A3 单卡 L3 与 L2 的 Region 握手、双进程 VMM 对照。详见通信架构 §4.6。"
     },
     {
       "path": "review/issue-map-2716.zh.html",
@@ -249,18 +272,20 @@
       "tree_observed_at": "2026-12-15T14:51:00+08:00",
       "open_issue_observed_at": "2026-12-15T14:59:00+08:00",
       "export_scope": "保留 GitHub 归属及讨论建议。内部任务索引仅限本地。",
-      "source_sha256": "6518acc2453dbda32aff40b53f5f8c1644eafd3e5d362b92caebf95fa0ac4162",
-      "published_sha256": "926c2f7bb54eb59181314dc4b0d1c1e995de22d735a8ca83625a97e0b7451e08",
-      "revision_date": "2026-12-15",
+      "source_sha256": "6d1136e3cfab5c00e130c8a6002bf96754eac38be369fe55531fb594f3218551",
+      "published_sha256": "c192eb4a8befa445d038885875bb478e2ff8211cd910fce46a347db0bca8eaa2",
+      "revision_date": "2026-12-16",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
-      "hardware_retested": false,
+      "hardware_retested": true,
       "local_board_guard_summary": {
         "passed": 11,
         "total": 16,
         "pre_existing_failures": 5
       },
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
-      "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f"
+      "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
+      "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
+      "hardware_scope": "仅 A3 单卡 L3 与 L2 的 Region 握手、双进程 VMM 对照。详见通信架构 §4.6。"
     }
   ],
   "omitted_local_references": [
@@ -337,7 +362,7 @@
   "doc_checks": {
     "passed": 11,
     "total": 16,
-    "observed_on": "2026-12-15",
+    "observed_on": "2026-12-16",
     "pre_existing_failures": [
       "doc-reachability",
       "gh-state",
@@ -345,16 +370,16 @@
       "open-coverage",
       "single-owner"
     ],
-    "comparison": "改前、改后各 11 项通过。检查期间上游新增 #3650，开放项登记缺口增加一项。GitHub 状态与合入登记缺少本地元数据。",
+    "comparison": "16 项中 11 项通过。前后缺口相同，开放项中 #3451 的标题有差异。GitHub 状态与合入登记缺少本地元数据。",
     "prior_open_inventory": {
-      "queried": 286,
+      "queried": 281,
       "registered": 110,
-      "missing": 176
+      "missing": 171
     },
     "open_inventory": {
-      "queried": 287,
+      "queried": 281,
       "registered": 110,
-      "missing": 177
+      "missing": 171
     }
   },
   "pr_2893_review_head": "4f04c79446882dde96bb5b173bb7d584ef230afa",

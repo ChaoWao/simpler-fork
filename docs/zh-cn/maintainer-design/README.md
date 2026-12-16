@@ -1,9 +1,13 @@
 # simpler 核心设计快照
 
-2026-12-15 的通信域、拷贝与部署讨论以 main `96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e` 为基线。后端资源归属另核对了 pto-isa `b226bae3f`。模块边界、动态库划分和无卡 L3 部署矩阵是设计建议。验证包括 50 个通信域与共享相关测试，以及此前的 33 个拷贝相关测试和 L2 模拟器双向拷贝。未复测实卡、多机及整套独立部署。
+2026-12-16 的公共接口讨论以 main `eba871485dc4ef71f3d55b351a04e6c35461142b` 为基线。76 个接口与生命周期测试、16 个驱动替身测试通过。A3 单卡 Worker 运行的映射与拷贝路径各通过三轮，独立双进程探针出现计数器可见性差异。实测范围限于该配置。
+
+2026-12-15 的通信域、拷贝与部署讨论以 main `96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e` 为基线。后端资源归属另核对了 pto-isa `b226bae3f`。模块边界、动态库划分和无卡 L3 部署矩阵是设计建议。验证包括 50 个通信域与共享相关测试，以及此前的 33 个拷贝相关测试和 L2 模拟器双向拷贝。这组验证未覆盖实卡、多机及整套独立部署。
 
 ## 阅读入口
 
+- [公共对象](communication-architecture.zh.html#public-objects) 说明何时持有域或 Region，何时只传引用与范围。[切换成员顺序](communication-architecture.zh.html#rank-example) 比较域内 rank 与 Worker ID。
+- [实卡与接口保证](communication-architecture.zh.html#hardware-contract) 对照 A3 的 Worker 握手与独立双进程探针。[窗口寻址](communication-architecture.zh.html#window-routes) 区分映射与注册。
 - [Platform 职责图](communication-architecture.zh.html#comm-boundary) 对照本机共享、两端传输与有序成员协作。[引擎资源](communication-architecture.zh.html#engine-boundary) 解释 A5 URMA 与 RDMA 的注册、队列和清理证据。
 - [域与引擎的评审问题](managing-complexity.zh.html#domain-review) 和 [#3315 与 #3623 的验收分工](review/issue-map-2716.zh.html#domain-owners) 分别用于审查资源寿命和区分已有存储与新窗口。
 - [通信架构与访问能力](communication-architecture.zh.html) 解释映射、建域和搬运引擎的分工。可从[拷贝接口](communication-architecture.zh.html#copy-contract)、[部署矩阵](communication-architecture.zh.html#deployment-matrix)或[异步完成](communication-architecture.zh.html#s6-2)进入。
@@ -27,9 +31,9 @@
 
 ## 快照范围
 
-- 通信架构前三章以 `d805d5a6`、第四章以 `96a7e26f4`、第 5.1 节以 `28df3a087` 为基线。复杂度文章原案例保留 `1eb879dd7`。各节单列的测试版本和候选版本仍按原记录。
+- 通信架构前三章以 `d805d5a6`、第 4.1 至 4.4 节以 `96a7e26f4`、第 4.5 和 4.6 节以 `eba871485`、第 5.1 节以 `28df3a087` 为基线。复杂度文章原案例保留 `1eb879dd7`。各节单列的测试版本和候选版本仍按原记录。
 - 归属页使用 2026-12-15 北京时间 14:51 的树和 14:59 的开放项观察，归类证据为 `60b2dcd93`。三个能力方向是本地讨论建议，GitHub 仍按四个方向跟踪。内部任务索引和进展记录仅在本地维护。
-- 2026-12-15 的 16 项本地检查中有 11 项通过，改前、改后通过的项目相同。文档可达性、归属及开放项登记有既有缺口。查询的 287 项中有 177 项未登记，含检查期间出现的 #3650。GitHub 状态与合入范围检查缺少本地缓存，无法判定。
+- 2026-12-16 的 16 项本地检查中有 11 项通过，改前、改后通过的项目相同。文档可达性、归属及开放项登记有既有缺口。查询的 281 项中有 171 项未登记。GitHub 状态与合入范围检查缺少本地缓存，无法判定。
 - 2026-11-14 历史路线图中的 #2716 原生树 43 节点 / 42 条归属边；当前保留 44 个相关 Issue、13 个交接节点 / 11 条关系及 7 条历史资源迁移合同关系。
 - 各项状态和硬件结论保留各自的观察日期。父子归属与执行先后分别记录。
 - 2026-11-14 快照的 16 项文档守卫通过；桌面 1500 与窄屏 390 的五个视图及交互通过。模型节点回流、模型下一步回流、遗漏四方向的三项负对照均被拒绝。
