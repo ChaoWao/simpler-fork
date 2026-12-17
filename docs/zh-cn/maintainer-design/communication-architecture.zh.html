@@ -207,8 +207,8 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
 <header><div class="wrap"><span class="brand">simpler</span><span class="breadcrumb">通信架构</span></div></header>
 <nav class="chapter-nav" aria-label="章节"><div class="wrap"><a href="#ch1">第一章　物理架构</a><a href="#ch2">第二章　功能视角</a><a href="#ch3">第三章　组件视角</a>
 <a href="#ch4">第四章　通信域</a><a href="#ch5">第五章　Platform</a><a href="#ch6">第六章　Runtime</a></div></nav>
-<main class="wrap"><div class="guide-title"><h1>通信架构与访问能力</h1><p>讨论稿 · 2026-12-16　<span>前三章实现基线 <code>d805d5a6</code>　§5.1 <code>28df3a087</code>　建域、拷贝与部署 <code>96a7e26f4</code>　§4.5–4.7 与 §5.4 回环 <code>eba871485</code>　安装与模块边界 <code>5d9d34482</code></span></p>
-  <p class="scope">本文聚焦 <strong>Simpler 建域、链路和引擎能力</strong>。前三章从平台拓扑、访问任务和组件三个角度说明数据如何传输。第四至第六章讨论域、平台与执行时序。可直接查看<a href="#public-objects">公共对象</a>、<a href="#comm-boundary">职责图</a>、<a href="#engine-boundary">引擎资源</a>、<a href="#copy-contract">拷贝接口</a>、<a href="#deployment-matrix">无卡部署</a>、<a href="#platform-modules">模块与动态库</a>和<a href="#s6-2">完成条件</a>。</p>
+<main class="wrap"><div class="guide-title"><h1>通信架构与访问能力</h1><p>讨论稿 · 2026-12-17　<span>前三章实现基线 <code>d805d5a6</code>　§5.1 <code>28df3a087</code>　建域、拷贝与部署 <code>96a7e26f4</code>　§4.5–4.7 与 §5.4 回环 <code>eba871485</code>　安装实测 <code>5d9d34482</code>　部署分工 <code>89868b03a</code></span></p>
+  <p class="scope">本文聚焦 <strong>Simpler 建域、链路和引擎能力</strong>。前三章从平台拓扑、访问任务和组件三个角度说明数据如何传输。第四至第六章讨论域、平台与执行时序。可直接查看<a href="#public-objects">公共对象</a>、<a href="#comm-boundary">职责图</a>、<a href="#engine-boundary">引擎资源</a>、<a href="#copy-contract">拷贝接口</a>、<a href="#deployment-matrix">部署范围</a>、<a href="#platform-modules">模块与动态库</a>和<a href="#s6-2">完成条件</a>。</p>
 </div><section id="ch1" class="chapter"><h2>第一章　平台与物理互联架构</h2>
   <div class="page-head">
     <div>
@@ -256,7 +256,7 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
     <div class="lane"><b>Memory　单块存储</b><span>Buffer 身份、区间、导入与持有期限。基础 Copy 使用已有访问条件。</span></div>
     <div class="lane"><b>Communication　参与者关系</b><span>对端、连接、成员次序、域代次、窗口发布与集体退出。向 Memory 借用有效存储。</span></div>
     <div class="wide"><b>↓ 需要搬运时，共用 Engine 提交与完成接口</b><span>引擎使用准备好的映射、注册或队列，报告执行结果。单卡计算可以直接使用本卡 SDMA。</span></div>
-    <div class="wide"><b>Core 提供 Host 基础能力　·　Device 与 Compute 按部署加载</b><span>上图表示职责与调用关系。每个进程需要装载哪些组件，见<a href="#deployment-matrix">部署矩阵</a>。</span></div>
+    <div class="wide"><b>Host 承担控制和调度　·　持卡节点配套提供计算与通信</b><span>上图表示职责与调用关系。每个进程需要装载哪些组件，见<a href="#deployment-matrix">部署矩阵</a>。</span></div>
   </div>
   <p class="refs">按场景展开看最小要求。以下为设计选择，具体平台支持范围见各节的主线证据。</p>
   <div class="domain-paths">
@@ -294,7 +294,7 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
   <details class="context"><summary>依据、验证范围与待定事项</summary>
   <p>2026-12-15 在主线 <code>96a7e26f4</code> 运行 50 个定向 CPU 与模拟测试，包含共享区间写回、<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/tests/ut/py/test_comm_domain.py#L370-L408">成员顺序与跨 Run 复用</a>、失败回收、<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/tests/ut/py/test_comm_domain.py#L1732-L1786">导出期间的释放限制</a>。包含模拟后端和替身，未据此验收真实网卡、多机和故障清理。</p>
   <p>作为接口设计对照，<a href="https://openucx.github.io/ucx/api/latest/html/group___u_c_p___m_e_m.html">UCX</a> 分开处理本地内存映射和对端密钥解析，<a href="https://ofiwg.github.io/libfabric/main/man/fi_endpoint.3.html">libfabric</a> 将端点与完成队列绑定。这些资料只用于对照职责，不代表 Simpler 依赖这些库。</p>
-  <p><strong>待拍板</strong>　是否提供独立的点对点公共入口，是否确有需要 CPU 自身占用 rank 的集合操作，以及哪些后端应当独立装载。先用已有区间和访问者验证真实需求。详见<a href="review/issue-map-2716.zh.html#domain-owners">分工与验收</a>及<a href="managing-complexity.zh.html#domain-review">评审问题</a>。</p>
+  <p><strong>待拍板</strong>　是否提供独立的点对点公共入口，是否确有需要 CPU 自身占用 rank 的集合操作。先用已有区间和访问者验证真实需求。详见<a href="review/issue-map-2716.zh.html#domain-owners">分工与验收</a>及<a href="managing-complexity.zh.html#domain-review">评审问题</a>。</p>
   </details>
   <h3 id="public-objects"><span class="sec-no" id="s4-5">4.5</span> Communication 应该公开哪些对象？</h3>
   <div class="brief"><strong>建议让用户先选择共享哪块存储，再按需要选择参与者。</strong> 已有 Buffer 可以描述区间。能否拷贝或直接解引用，取决于执行进程与可用映射。需要管理一组成员时才持有通信域。一个提供者与一个使用者共享数据和信号时，可以使用 Region。仅在执行位置有歧义时才需要显式选择端点。</div>
@@ -378,13 +378,13 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
   <p>建议按“具体操作、执行进程、目标区间、资源代次”检查能力。允许选择等价实现时，建链或导入阶段可以尝试其他路径。调用方若明确需要 CPU 指针，无法授予应直接拒绝。已发出且结果不明的写入要保留相关资源，遵循<a href="#s6-3">失败处理约定</a>。建议诊断信息报告实际执行者、访问路径、完成阶段与失败原因。</p>
   <h4 id="window-routes">同一个对端窗口，为什么不能总是返回指针？</h4>
   <dl class="roles">
-    <dt>本地或远端 Worker</dt><dd>Worker 确定谁执行，MPI 可传递控制请求与引用。设计上无卡 L3 可以请求持卡 L2 执行操作。<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/python/simpler/worker.py#L16295-L16317">常规委托拷贝</a>与<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/python/simpler/worker.py#L11700-L11723">L3 自行导入</a>的提交进程不同。无卡进程不能靠一个域引用获得本地 ACL 设备上下文。</dd>
+    <dt>本地或远端 Worker</dt><dd>Worker 确定谁执行，MPI 可传递控制请求与引用。L3 可以请求远端持卡 L2 执行操作。<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/python/simpler/worker.py#L16295-L16317">常规委托拷贝</a>与<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/python/simpler/worker.py#L11700-L11723">L3 自行导入</a>的提交进程不同。无卡进程不能靠一个域引用获得本地 ACL 设备上下文。</dd>
     <dt>已映射窗口</dt><dd>以<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/docs/a5-host-comm-domain.md#L3-L19">A5 的 Host 源域</a>为例，MTE 可读取映射到设备的 Host 窗口。选 URMA 后由 AIV 提交、URMA 访问对端注册区。Host DDR 描述存储位置，Host CPU 可以填表，域中无需增加 CPU rank。该平台还限制 Host UBMEM 访问与 URMA 并发，选路要检查同时在用的资源。</dd>
     <dt>注册窗口</dt><dd><a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/docs/comm-domain.md#L962-L985">A5 URMA 与 HNS1825 RDMA</a>的对端窗口在本地地址表中均为空。前者按注册内存段加偏移寻址，后者由网卡使用远端密钥和地址。调用者可以指定域、成员、区间与操作。后端负责转换地址、提交并观察完成。设备内核仍要使用匹配的指令和配置。</dd>
   </dl>
   <div class="brief"><strong>公共接口的最小约定</strong>　用户说明源、目的和范围，域外的独立进程还需可解析的共享引用。需要协作时提供域和成员。读写返回、通知可见、队列排空、可释放分别定义。诊断可查询本次操作的实际路径，用户不必持有驱动映射、内存注册、队列或连接对象。</div>
   <details class="context"><summary>CI 证据与硬件覆盖边界</summary>
-    <p>主线 <code>eba871485</code> 的 76 个接口与生命周期测试、16 个驱动替身测试通过。替身覆盖<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/tests/ut/py/test_worker/test_worker_chip_orch_comm.py#L2329-L2476">映射选择、UB 回退、清理与仅拷贝路径</a>，实卡覆盖限于上面的单机 A3。A2/A3 的<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/src/a2a3/platform/onboard/host/CMakeLists.txt#L34-L61">Host 构建</a>即使只运行这个样例，也要求 HCCP 与 verbs 头文件。建议把此类依赖放入对应后端。Host 绑定的独立构建和装载见<a href="#host-runtime-evidence">§5.4 实测</a>。</p>
+    <p>主线 <code>eba871485</code> 的 76 个接口与生命周期测试、16 个驱动替身测试通过。替身覆盖<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/tests/ut/py/test_worker/test_worker_chip_orch_comm.py#L2329-L2476">映射选择、UB 回退、清理与仅拷贝路径</a>，实卡覆盖限于上面的单机 A3。A2/A3 的<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/src/a2a3/platform/onboard/host/CMakeLists.txt#L34-L61">Host 构建</a>即使只运行这个样例，也要求 HCCP 与 verbs 头文件。这是持卡环境的构建要求。Host 绑定的独立构建和装载见<a href="#host-runtime-evidence">§5.4 实测</a>。</p>
     <p>#3646 的 CI 测试合并提交为 <code>46980261b</code>，源码树与本文主线基线不同。<a href="https://github.com/hw-native-sys/simpler/actions/runs/49500988245/job/152392725735">A2/A3 作业</a>通过双卡集合通信与通知，未直接断言物理链路。<a href="https://github.com/hw-native-sys/simpler/actions/runs/49500988245/job/152392725829">A5 作业</a>通过 URMA 分段、队列回绕和 Gather PUT，另有七个 URMA 用例跳过。该场景工作流<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/.github/workflows/_st-npu-a5.yml#L138-L145">明确排除 RDMA demo</a>。</p>
     <p>主线祖先 <code>126c565d8</code> 的 <a href="https://github.com/hw-native-sys/simpler/actions/runs/49583467728/job/152680965090">A5 Daily</a> 有 CCU 双卡窗口传输及 URMA GET / PUT 成功记录。整项失败，含两项 CCU 异常场景。后续 <a href="https://github.com/hw-native-sys/simpler/pull/3492">#3492</a> 调整了测试。当前版本的 CCU 故障恢复和跨机 RDMA 仍需对应场景验收。</p>
   </details>
@@ -403,10 +403,10 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
 <section class="chapter outline" id="ch5">
   <h2>第五章　Platform 的统一接口与实现 <span class="draft">设计讨论</span></h2>
   <p class="intro">以 L3 从本机 L2 的 GM 读取一段数据为例。用户指定存储区间，执行进程和访问条件决定哪些搬运路径可用。</p>
-  <nav class="localnav" aria-label="按设计问题查找"><a href="#s5-1">5.1 资源归属</a><a href="#copy-contract">5.2 拷贝接口</a><a href="#s5-3">5.3 引擎与路径</a><a href="#deployment-matrix">5.4 依赖与部署</a><a href="#platform-modules">5.5 模块与动态库</a></nav>
+  <nav class="localnav" aria-label="按设计问题查找"><a href="#s5-1">5.1 资源归属</a><a href="#copy-contract">5.2 拷贝接口</a><a href="#s5-3">5.3 引擎与路径</a><a href="#deployment-matrix">5.4 部署范围</a><a href="#platform-modules">5.5 模块与资源寿命</a></nav>
   <h3 id="s5-1"><span class="sec-no">5.1</span> Platform 内部解耦与通信动态库</h3>
   <p><strong>建议先确定资源由谁持有，再决定库怎么装载。</strong> 逻辑 Worker 发出请求，实际执行进程按需装载相应能力。L3 和 L2 都可能用到通信能力。仅凭层级、芯片型号或引擎数量，无法决定要拆出几个 <code>.so</code>。</p>
-  <p class="refs"><a href="review/issue-map-2716.zh.html#boundary">归属提案 C · Platform 与 Runtime</a>　<a href="https://github.com/hw-native-sys/simpler/issues/3400" target="_blank" rel="noopener">#3400</a> 讨论能力声明。独立装载的建议和验证见<a href="#platform-modules">§5.5</a>。</p>
+  <p class="refs"><a href="review/issue-map-2716.zh.html#boundary">归属提案 C · Platform 与 Runtime</a>　<a href="https://github.com/hw-native-sys/simpler/issues/3400" target="_blank" rel="noopener">#3400</a> 讨论能力声明。同一运行库内的职责划分见<a href="#platform-modules">§5.5</a>。</p>
   <h4>主线实例 · 建域与装载的时机 <code>28df3a087</code></h4>
   <dl class="roles">
     <dt>发起建域</dt><dd>普通设备域路径中，<a href="https://github.com/hw-native-sys/simpler/blob/28df3a08737af093158a3ed4b477a956445dcf14/python/simpler/worker.py#L12160-L12196">L3 按需派发初始化请求</a>，<a href="https://github.com/hw-native-sys/simpler/blob/28df3a08737af093158a3ed4b477a956445dcf14/python/simpler/worker.py#L3189-L3196">L2 子进程调用 comm_init</a>。这是建立通信对象的时机。</dd>
@@ -422,7 +422,7 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
     <dt>C · Platform</dt><dd>在当前进程和设备上下文里查询支持的链路和引擎，建立底层映射或注册，管理流及其完成信号。清楚区分自建与借用的资源。</dd>
     <dt>C · Runtime</dt><dd>提交操作、跟踪在途使用、判定完成和可见性。先停止新提交，再排空并通知持有者释放。若状态未知，保留依赖并报告失败。</dd>
   </dl>
-  <p class="refs">资源需要在运行库卸载前完成回收。可独立装载的范围与验收要求见<a href="#deployment-matrix">§5.4</a>。</p>
+  <p class="refs">资源需要在运行库卸载前完成回收。当前部署范围与验收建议见<a href="#deployment-matrix">§5.4</a>。</p>
   <h3 id="copy-contract"><span class="sec-no" id="s5-2">5.2</span> 基础 memcpy 归谁？</h3>
   <div class="brief"><strong>设计建议　基础拷贝归 Memory。</strong> Communication 建立对端关系。两者共用 Platform 提供的搬运引擎，Runtime 跟踪在途操作及完成条件。选用异步引擎不会自动产生建域需求。</div>
   <h4>主线实例 · 计算和通信都在用基础拷贝 <code>96a7e26f4</code></h4>
@@ -451,11 +451,19 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
   <tr><th scope="row">Host 发起 URMA<br>待验收</th><td data-label="谁发起，谁搬运">目标是 A5 与鲲鹏经 UB 互联时，由 Host 自行提交 GET / PUT，URMA 访问本机 GM。</td><td data-label="使用条件与证据"><a href="https://github.com/hw-native-sys/simpler/issues/3618">#3618</a> 要求分别核对持卡进程、其他进程的段注册、权限、队列和完成回收。设备发起的用例只能证明上一行。</td></tr>
   </tbody></table></div>
   <p class="refs">平台验证沿用相同的非零偏移、保护字节和双向数据校验。950PR 上分别检查<a href="#s2-1-6">本机 Host 页</a>与<a href="#s2-4-1">另一组卡的 HBM</a>，单独记录能力查询、实际传输和校验结果。</p>
-  <h3 id="deployment-matrix"><span class="sec-no">5.4</span> 无卡 L3 需要装载哪些库？</h3>
-  <div class="brief"><strong>设计目标</strong>　只有 CPU 的服务器可以运行 L3，使用 Host 内存、CPU 通信和远端 Worker。它可以派发 NPU 任务给远端持卡进程，本机请求 NPU 计算时应明确报告能力不可用。</div>
-  <p><strong>主线边界</strong>　<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/worker.py#L6408-L6418" target="_blank" rel="noopener">Worker 部署说明</a>给出 CPU-only L3 的 MPI 选项。<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/bindings/CMakeLists.txt#L80-L99" target="_blank" rel="noopener">Host 绑定</a>单独链接系统库和可选 MPI，<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/bindings/task_interface.cpp#L170-L187" target="_blank" rel="noopener">ACL 访问路径</a>可以动态解析符号。另一方面，板上 <a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/a5/platform/onboard/host/CMakeLists.txt#L261-L269" target="_blank" rel="noopener">A5 运行库</a>保留了通信依赖，ChipWorker 同时查找<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/common/worker/chip_worker.cpp#L340-L352" target="_blank" rel="noopener">拷贝符号</a>与<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/common/worker/chip_worker.cpp#L469-L476" target="_blank" rel="noopener">通信符号</a>。仅延迟建域无法消除装载时的硬依赖。</p>
-  <h4 id="host-runtime-evidence">实测 · 只有 CPU 子进程时，L3 会加载什么？</h4>
-  <div class="brief"><strong>先保留 Host 独立运行的能力，无需按 L3 层级新增通信动态库。</strong> <code>eba871485</code> 上，未配置本地芯片的 L3 在同一台机器上完成两种 CPU 子进程调度。<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/python/simpler/worker.py#L10774-L10782">本地芯片列表</a>决定是否准备计算运行库。无卡服务器的安装、跨机通信和远端 NPU 执行仍需单独验收。</div>
+  <h3 id="deployment-matrix"><span class="sec-no">5.4</span> 以持卡主机为部署基线</h3>
+  <div class="brief"><strong>当前只要求持卡主机提供完整的计算与通信环境。</strong> HCOMM 随 NPU 软件栈配套提供。普通计算可以不创建用户通信域。建域和关域只管理该次通信所需的资源。</div>
+  <div class="domain-flow" id="node-profiles" role="group" aria-label="同一部署中的两种职责">
+    <div class="lane"><b>L3 · 组织任务</b><span>在 Host CPU 上编排和派发任务。L3 可以管理本机或远端的 L2，自身可以不绑定本地设备。</span></div>
+    <div class="lane"><b>L2 · 管理本机 NPU</b><span>在持卡主机的 CPU 上执行 Host 代码，加载运行库、准备设备上下文，向本机 NPU 提交任务。</span></div>
+  </div>
+  <h4 id="remote-l2-host">L3 怎样调度远端 L2？</h4>
+  <p>主机 A 上的 L3 经 MPI 派发任务 → 持卡主机 B 上的 Host CPU 运行 L2 进程 → 该进程调用本机设备运行库启动 NPU 工作。这里的 Host CPU 是 B 的主机处理器。L2 本身包含这段 Host 代码，直接派发时 B 无需再放一个 L3。</p>
+  <p class="refs">源码核对 <code>89868b03a</code> · <a href="https://github.com/hw-native-sys/simpler/blob/89868b03aac28c692656c52987a324ecc180ae54/python/simpler/mpi_direct_supervisor.py#L192-L202">MPI 启动命令</a> → <a href="https://github.com/hw-native-sys/simpler/blob/89868b03aac28c692656c52987a324ecc180ae54/python/simpler/mpi_direct_runtime.py#L1142-L1161">执行进程按设备编号创建 L2</a> → <a href="https://github.com/hw-native-sys/simpler/blob/89868b03aac28c692656c52987a324ecc180ae54/python/simpler/worker.py#L10668-L10705">L2 加载本地运行库并初始化 ChipWorker</a>。L3 进程没有绑定本地卡，并不能说明它运行在无卡集群上。</p>
+  <p><strong>主线边界</strong>　<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/simpler/worker.py#L6408-L6418" target="_blank" rel="noopener">Worker 部署说明</a>给出 CPU-only L3 的 MPI 选项。<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/bindings/CMakeLists.txt#L80-L99" target="_blank" rel="noopener">Host 绑定</a>单独链接系统库和可选 MPI，<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/python/bindings/task_interface.cpp#L170-L187" target="_blank" rel="noopener">ACL 访问路径</a>可以动态解析符号。另一方面，板上 <a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/a5/platform/onboard/host/CMakeLists.txt#L261-L269" target="_blank" rel="noopener">A5 运行库</a>保留了通信依赖，ChipWorker 同时查找<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/common/worker/chip_worker.cpp#L340-L352" target="_blank" rel="noopener">拷贝符号</a>与<a href="https://github.com/hw-native-sys/simpler/blob/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e/src/common/worker/chip_worker.cpp#L469-L476" target="_blank" rel="noopener">通信符号</a>。配套库随环境提供，通信域按任务需要建立。</p>
+  <p><strong>未来可能的场景</strong>　独立 CPU 集群目前没有具体应用要求。保留现有 Host Worker 的使用方式。等出现需要在无 NPU 环境中部署的应用，再根据它要传什么数据、在哪里执行来决定安装和通信方案。</p>
+  <details class="context" id="host-runtime-evidence"><summary>参考实验 · 本机 CPU 子进程与 MPI 回环</summary>
+  <div class="brief"><strong>本机 CPU 子进程可以在不加载 NPU 运行库时完成任务。</strong> <code>eba871485</code> 上，未配置本地芯片的 L3 在同一台机器上完成两种 CPU 子进程调度。<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/python/simpler/worker.py#L10774-L10782">本地芯片列表</a>决定是否准备计算运行库。这些实验只覆盖本机运行。</div>
   <div class="table-scroll copy-matrix"><table><caption>2026-12-16 · 在装有 NPU 的主机隔离运行环境，去掉 CANN 环境路径</caption>
     <thead><tr><th scope="col">入口</th><th scope="col">实际任务</th><th scope="col">装载证据</th></tr></thead><tbody>
     <tr><th scope="row">本机 CPU</th><td data-label="实际任务">L3 调度两个 CPU 子进程，对同一 Host Buffer 依次加 3、乘 2。两次启动分别得到 8 → 22。外部 Buffer 跨两次关闭保留，7 → 20 → 46。</td><td data-label="装载证据">启用原生 MPI 的构建即使走本机 mailbox 也加载 libmpi 和 libmpicxx。父子进程加载了 Python 原生绑定，未观察到 ascendcl、hcomm 或 host_runtime。</td></tr>
@@ -464,7 +472,8 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
     </tbody></table></div>
   <p>以进程映射和动态加载器记录核对。启用本地模拟 L2 后，同一检查能看到 <code>host_runtime</code> 和 <code>cpu_sim_context</code>。<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/python/bindings/CMakeLists.txt#L80-L91">绑定的 MPI 构建选项</a>只影响该目标。<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/CMakeLists.txt#L54-L65">默认构建目标</a>与<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/pyproject.toml#L23-L46">安装依赖</a>与实际打包内容分开检查，见<a href="#host-package">安装对照</a>。</p>
   <p>主线<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/python/simpler/mpi_direct_worker_launch.py#L205-L214">对 A5 的 Python 子进程有限制</a>。面向 main 的 <a href="https://github.com/hw-native-sys/simpler/pull/3658">#3658</a> <code>b5d8b445b</code> 提议<a href="https://github.com/hw-native-sys/simpler/blob/b5d8b445bad646f1de926ee86080019d42b0b473/python/simpler/mpi_direct_worker_launch.py#L205-L220">开放该组合</a>。候选提供的双机运行记录与本机测试各自有效，二者均未覆盖无 CANN 的干净服务器。</p>
-  <h4 id="host-package">安装对照 · 只运行 CPU 任务，需要打包什么？</h4>
+  </details>
+  <details class="context" id="host-package"><summary>参考实验 · 构建目录如何影响 wheel 的内容？</summary>
   <p class="refs">2026-12-16 · main <code>5d9d34482</code> · ARM64、CPython 3.10。主机装有 NPU，测试用独立环境去掉 CANN 和 MPI 路径。默认构建预置 PTO-ISA <code>b226bae3f</code>，使用本地工具链离线打包。数值是本次压缩包大小。</p>
   <div class="table-scroll copy-matrix"><table><caption>只改变构建目标和构建目录里的已有产物</caption>
     <thead><tr><th scope="col">构建目录</th><th scope="col">选择的构建目标</th><th scope="col">wheel 实际内容</th></tr></thead><tbody>
@@ -472,24 +481,23 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
     <tr><th scope="row">另一干净目录</th><td data-label="选择的构建目标">只构建 <code>_task_interface</code>，关闭原生 MPI。</td><td data-label="wheel 实际内容">5.54 MiB，只有绑定这 1 个动态库。仍包含 Python 模块和 SDK 源文件。</td></tr>
     <tr><th scope="row">已有默认产物</th><td data-label="选择的构建目标">同样只构建绑定并关闭原生 MPI。</td><td data-label="wheel 实际内容">77.87 MiB，16 个动态库。解包后逐文件核对，与默认包一致。</td></tr>
     </tbody></table></div>
-  <p><strong>安装清单必须单独控制。</strong> 默认目标按<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/simpler_setup/build_runtimes.py#L119-L142">可用工具链</a>选择运行库，部分模拟构建仍需<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/simpler_setup/runtime_builder.py#L273-L289">PTO 头文件</a>。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/CMakeLists.txt#L83-L104">打包时会复制已有的 build/lib</a>。建议 Host 发布包显式限定安装内容，在干净目录和已有多平台产物的目录分别验收。不要把只构建一个目标当作精简包的保证。</p>
+  <p><strong>构建目标不能单独决定安装内容。</strong> 默认目标按<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/simpler_setup/build_runtimes.py#L119-L142">可用工具链</a>选择运行库，部分模拟构建仍需<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/simpler_setup/runtime_builder.py#L273-L289">PTO 头文件</a>。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/CMakeLists.txt#L83-L104">打包时会复制已有的 build/lib</a>。这些结果用于解释包体积差异，当前沿用现有发行方式。</p>
   <details class="context" id="host-wheel-test"><summary>两个安装包如何验证 CPU 执行与拒绝行为？</summary>
     <p>用 <code>pip install --target</code> 分别安装前两种 wheel。新进程禁用自动站点导入，只提供安装目录与 cloudpickle。L3 调度两个 CPU 子进程依次执行加 3、乘 2，内部 Buffer 两次独立启动均由 8 得到 22，外部 Buffer 跨两次关闭由 7 到 20 再到 46。两种安装均加载绑定，未观察到 NPU 或模拟运行库。使用默认包启动模拟 L2 时，同一检查查到 <code>libcpu_sim_context.so</code> 和 <code>libhost_runtime.so</code>。</p>
     <p>在整棵拓扑没有芯片目标时，预注册芯片任务在初始化时被拒，启动后注册也被拒。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/python/simpler/worker.py#L10372-L10390">目标检查会遍历本地和远端配置</a>。本机没有卡的 L3 仍可有远端执行目标。此实验未覆盖真实无卡机、跨机数据传输或远端 NPU 执行。精简包禁用了<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/python/bindings/CMakeLists.txt#L80-L91">原生 MPI</a>，Direct MPI 回环取证使用另一构建。</p>
   </details>
-  <div class="table-scroll copy-matrix"><table><caption>部署验收建议 · 每行用新进程验证，表中为目标，尚未完成整套独立部署验收。</caption>
-  <thead><tr><th scope="col">部署场景</th><th scope="col">最少需要的能力</th><th scope="col">验收时怎样判断</th></tr></thead><tbody>
-  <tr><th scope="row">无卡 L3 · 本机</th><td data-label="最少需要的能力">Host 基础层与调度。服务器无 NPU、无 CANN。</td><td data-label="验收时怎样判断">启动 Worker，分配 Host Buffer，执行 CPU 任务及区间拷贝，校验、释放和退出。另验本机 NPU 请求明确失败。</td></tr>
-  <tr><th scope="row">无卡 L3 · CPU 通信</th><td data-label="最少需要的能力">Host 基础层与选定的 CPU 传输后端。</td><td data-label="验收时怎样判断">两端传递并验证实际数据，检查清理完成。确认无 NPU 计算运行库参与。</td></tr>
-  <tr><th scope="row">无卡 L3 · 远端派发</th><td data-label="最少需要的能力">控制端装载 Worker 传输能力。远端持卡 L2 装载设备和计算能力。</td><td data-label="验收时怎样判断">分别记录提交进程、执行位置、结果回传和两端退出。派发成功只覆盖控制路径。</td></tr>
-  <tr><th scope="row">Host 只访问 GM</th><td data-label="最少需要的能力">Host 基础层与所选访问后端。ACL 路径需要设备上下文，Host URMA 另需注册和队列。</td><td data-label="验收时怎样判断">不启动本地计算任务，独立导入、读写并释放。分别记录 CPU 直访、ACL、URMA 与委托执行的结果。</td></tr>
-  <tr><th scope="row">单卡计算</th><td data-label="最少需要的能力">设备内存与计算能力，按需启用本卡 SDMA。</td><td data-label="验收时怎样判断">对照完整安装和缺少可选通信库的环境，检查初始化、结果与退出。对缺少的能力返回明确错误。</td></tr>
-  <tr><th scope="row">跨卡通信</th><td data-label="最少需要的能力">在设备能力上加入所选通信后端、成员与映射或注册。</td><td data-label="验收时怎样判断">建域、搬运、校验、排空、释放。模拟回收未确认，检查注册、上下文和清理代码仍保留。</td></tr>
+  </details>
+  <div class="table-scroll copy-matrix"><table><caption>部署验收建议 · 按现有任务选用，用例共用持卡环境。</caption>
+  <thead><tr><th scope="col">用例</th><th scope="col">最少需要的能力</th><th scope="col">验收时怎样判断</th></tr></thead><tbody>
+  <tr><th scope="row">远端 L2 派发</th><td data-label="最少需要的能力">L3、MPI 和远端持卡主机的 L2。</td><td data-label="验收时怎样判断">核对远端 Host 进程、实际执行设备、结果和退出。L3 所在主机可以有卡。</td></tr>
+  <tr><th scope="row">Host 访问 GM</th><td data-label="最少需要的能力">Host 基础层与所选访问后端。ACL 路径需要设备上下文，Host URMA 另需注册和队列。</td><td data-label="验收时怎样判断">不启动本地计算任务，独立导入、读写并释放。分别记录 CPU 直访、ACL、URMA 与委托执行的结果。</td></tr>
+  <tr><th scope="row">单卡计算</th><td data-label="最少需要的能力">完整配套栈与本地设备上下文。</td><td data-label="验收时怎样判断">不创建用户通信域，执行普通计算与基础拷贝。若使用本卡 SDMA，按平台能力验证工作区寿命。</td></tr>
+  <tr><th scope="row">跨卡通信</th><td data-label="最少需要的能力">完整配套栈、可用链路与所选引擎。</td><td data-label="验收时怎样判断">让同一批 Worker 先计算，再建域传输、排空关域、继续计算。核对计算结果与资源回收。</td></tr>
   </tbody></table></div>
-  <p><strong>部署建议</strong>　优先把 Host 独立安装和持卡端按需启用通信列为两个验收场景。L3 部署在哪台机器与是否持有芯片、是否有远端芯片目标分别判断。</p>
+  <p><strong>验收边界</strong>　配套安装 HCOMM 不保证每条链路和每种引擎都能用。具体访问还要核对设备拓扑、发起进程、映射与注册。</p>
   <details class="context"><summary>基础拷贝的验证范围</summary><p>2026-12-15 在 <code>96a7e26f4</code> 上运行 33 个拷贝相关测试，覆盖句柄、区间、映射寿命与模拟 Region 等。另在 A2/A3 模拟器运行 L2 双向拷贝，校验非零偏移、前后保护字节和越界拒绝。部分单元测试使用替身。未在实卡复测 SDMA、URMA，也未据此判定无卡服务器的整套部署通过。</p></details>
-  <h3 id="platform-modules"><span class="sec-no">5.5</span> Platform 的职责和动态库怎么划分？</h3>
-  <div class="brief"><strong>建议保留 Host 绑定，优先把持卡端的通信依赖从纯计算启动中移出。</strong> 无卡 L3 已经有独立运行路径。持卡端目前在装载计算运行库时就需要通信库。先把这一处依赖变成按需装载，再依据实际部署决定是否继续拆分。</div>
+  <h3 id="platform-modules"><span class="sec-no">5.5</span> 同一运行库内如何划分职责？</h3>
+  <div class="brief"><strong>计算和通信共用持卡环境，各自管理资源寿命。</strong> 保留设备运行库的配套链接。保留现有 Host 任务和远端派发路径。按 Worker 层级拆通信库、在运行中装卸 HCOMM 都不属于当前部署要求。</div>
   <p>下面按调用者需要的能力划分职责。箭头表示谁使用谁。模块可以共用一个动态库，应用无需知道库名。</p>
   <div class="domain-flow" role="group" aria-label="建议的模块关系">
     <div class="wide"><b>Worker → 选择执行进程</b><span>本机和远端共用任务语义。MPI 可承担进程管理和控制消息。</span></div>
@@ -499,30 +507,30 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
     <div class="wide"><b>Runtime 协调一次任务的先后关系</b><span>提交前取得资源，按完成条件放行后继，确认设备和回拷都不再使用后归还。</span></div>
   </div>
   <p><strong>交界处看谁持有资源。</strong> 已有 GM 的导入映射由 Memory 随借用回收。为某个对端创建的内存注册、密钥和连接由通信后端维护，注册期间须持有底层 Buffer。通信域自建窗口时由域负责归还内存。若用户传入已有 Buffer，域关闭只能结束自己的借用。Memory 可以执行普通拷贝，按 rank 对远端窗口发起的 PUT / GET 还需 Communication 解析成员和操作条件。</p>
-  <h4 id="so-choice">最小的装载方案</h4>
+  <h4 id="so-choice">安装包、进程和通信域各自决定什么？</h4>
   <dl class="roles">
-    <dt>Host 进程</dt><dd>保留 <code>_task_interface</code>。本地 CPU 任务依赖 Host 基础能力，Direct MPI 构建按需携带 MPI。若本进程只导入 GM，可沿用<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/python/bindings/task_interface.cpp#L170-L187">动态解析 ACL 的入口</a>。这条路径需设备上下文和有效授权，域或任务引用本身不提供访问权。</dd>
-    <dt>持卡计算进程</dt><dd>先把设备上下文、设备内存、基础拷贝、计算执行和本卡工作区保留在现有 <code>libhost_runtime.so</code> 内部。它已有架构与 Runtime 变体。计算和通信借用同一设备上下文，由持有方统一结束其寿命。</dd>
-    <dt>可选通信后端</dt><dd>建议先按架构和 Runtime 配套提供一个设备通信后端，封装建域、对端注册和依赖的厂商库。第一次请求相应能力时核对版本与完整操作集，再发布可用能力。<a href="#engine-lifetime">工作区的持有者</a>可以不同。只有遇到需要单独安装的组合才继续按引擎拆分。</dd>
+    <dt>安装包</dt><dd>沿用现有发行方式和持卡环境的配套依赖。使用 Direct MPI 的进程还需满足相应的 MPI 依赖。</dd>
+    <dt>执行进程</dt><dd>持卡端可让 Compute 和 Communication 共用 <code>libhost_runtime.so</code>。<a href="https://github.com/hw-native-sys/simpler/blob/89868b03aac28c692656c52987a324ecc180ae54/src/a2a3/platform/onboard/host/CMakeLists.txt#L212-L231">A2/A3</a> 和 <a href="https://github.com/hw-native-sys/simpler/blob/89868b03aac28c692656c52987a324ecc180ae54/src/a5/platform/onboard/host/CMakeLists.txt#L259-L269">A5</a> 的链接依赖与这项部署约定相容。只做 GM 访问的进程仍需自己的<a href="https://github.com/hw-native-sys/simpler/blob/89868b03aac28c692656c52987a324ecc180ae54/python/bindings/task_interface.cpp#L170-L187">ACL 入口</a>、设备上下文和有效映射。</dd>
+    <dt>通信域</dt><dd>业务按需创建域，维护成员、窗口和连接。关闭域时只释放本域持有的资源并归还借用。Worker、设备上下文、其他域和外部 Buffer 按各自的使用情况继续存活。</dd>
   </dl>
-  <p><strong>为什么不先拆成四个库？</strong> 目前有独立使用证据的是 Host 绑定、只解析 ACL 的访问路径，以及有通信依赖的设备运行库。继续把每个逻辑模块做成独立动态库会增加跨库接口和释放次序。若只要求 CPU 服务可以独立安装，先固定 Host 包清单即可。若还要求缺少通信 SDK 也能构建、装载和运行单卡计算，再落实设备通信后端的独立交付。</p>
-  <h4 id="load-tests">单卡计算为什么仍需要通信库？</h4>
-  <p class="refs">主线 <code>5d9d34482</code> · A2/A3 板上 TMR 的 Host 构建 · CANN 9.3.0-beta.2 · PTO-ISA <code>b226bae3f</code>。以下为构建、动态装载和测试替身实验，未执行 NPU 内核。展开各项查看对照条件。</p>
+  <p><strong>例子</strong>　两张卡各自算一轮，中间通过通信域交换结果，随后继续各自计算。最后一轮仍使用原来的 L2 进程。关闭通信域只结束这组成员的协作，HCOMM 可以一直留在进程中。</p>
+  <h4 id="load-tests">持卡端依赖诊断 · 缺库实验说明什么？</h4>
+  <p class="refs">主线 <code>5d9d34482</code> · A2/A3 板上 TMR 的 Host 构建 · CANN 9.3.0-beta.2 · PTO-ISA <code>b226bae3f</code>。以下为构建、动态装载和测试替身实验，未执行 NPU 内核。人为移除依赖只用于定位故障。有卡却缺少 HCOMM 属于不完整安装，不列为支持场景。展开各项查看对照条件。</p>
   <details class="context" id="build-check"><summary>① 配置与链接 · 缺少 RDMA 头文件会阻断 Host 构建</summary>
     <p>将 HCCP 头目录指向空路径，CMake 在<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a2a3/platform/onboard/host/CMakeLists.txt#L37-L64">检查 HCCP 与 verbs 头文件</a>时停止。恢复有效路径后生成 42 个目标文件并成功链接。编译依赖记录中，<code>comm_hccl.cpp</code> 引用 HCCP 和 verbs 头文件，CMake 将其与计算代码编入<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a2a3/platform/onboard/host/CMakeLists.txt#L72-L93">同一目标</a>。单独延迟建域无法解决构建依赖。</p>
   </details>
   <details class="context" id="loader-check"><summary>② 动态装载 · ACL 可以装载，Host 运行库缺少 HCOMM 时失败</summary>
     <p>默认产物有指向工具包的 RPATH。仅从测试库目录移走 <code>libhcomm.so</code> 时，加载器仍从工具包找到它。对照实验用同一批目标文件关闭内置搜索路径重新链接，核实 ELF 直接依赖清单保持一致。在两个新进程中只改变可用库目录中的 HCOMM。</p>
     <p>提供 HCOMM 时可打开 Host 运行库并解析 <code>copy_to_device_ctx</code> 和 <code>comm_init</code>。移走它时 <code>dlopen</code> 直接报缺库。相同缺库条件下单独装载 <code>libascendcl.so</code> 能解析 <code>aclrtMemcpy</code>，进程映射中没有 HCOMM。这只证明装载与符号可用，未实际发起拷贝。</p>
-    <p>严格链接对照在各组显式补齐日志和安全拷贝的间接库。只去掉 HCOMM 链接，仍可生成动态库并找到 <code>comm_init</code>。但<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a2a3/platform/onboard/host/comm_hccl.cpp#L70-L77">四个 HCCL 调用</a>的弱引用都无法解析，完整对照均可解析。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a2a3/platform/onboard/host/CMakeLists.txt#L219-L235">主线强制保留 HCOMM</a>有实际作用。建议把这项依赖随通信实现整体迁移。A5 的<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a5/platform/onboard/host/CMakeLists.txt#L222-L269">通信与 CCU 链接</a>只做了源码核对。</p>
+    <p>严格链接对照在各组显式补齐日志和安全拷贝的间接库。只去掉 HCOMM 链接，仍可生成动态库并找到 <code>comm_init</code>。但<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a2a3/platform/onboard/host/comm_hccl.cpp#L70-L77">四个 HCCL 调用</a>的弱引用都无法解析，完整对照均可解析。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a2a3/platform/onboard/host/CMakeLists.txt#L219-L235">主线强制保留 HCOMM</a>有实际作用。持卡端保留配套链接。A5 的<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a5/platform/onboard/host/CMakeLists.txt#L222-L269">通信与 CCU 链接</a>只做了源码核对。</p>
   </details>
   <details class="context" id="abi-check"><summary>③ ChipWorker 初始化 · 运行库能打开，缺少通信符号仍会失败</summary>
     <p>使用<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/tests/ut/py/test_chip_worker.py#L203-L235">主线动态库测试替身</a>，逐一缺省 <code>comm_init</code>、<code>comm_global_domain_import</code>、<code>comm_barrier</code>。每次能打开动态库，但<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/worker/chip_worker.cpp#L474-L482">初始化</a>都在<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/worker/chip_worker.cpp#L527-L539">检查必需符号</a>时失败，尚未<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/worker/chip_worker.cpp#L582-L588">创建设备上下文</a>。每次换成完整替身后，同一 Worker 均能重试成功。缺少基础拷贝符号也被拒绝，缺少可选的 Host 域窗口及 URMA 绑定入口时仍能初始化。</p>
-    <p>测试使用 <code>eba871485</code> 的绑定，已对照两个版本的 Python 绑定和公共 Worker 源码，差异只在其他目录。建议把通信操作按能力成组校验，只有请求相应能力时才要求该组完整。实际使用某个后端时，不能悄悄跳过必需操作。</p>
+    <p>测试使用 <code>eba871485</code> 的绑定，已对照两个版本的 Python 绑定和公共 Worker 源码，差异只在其他目录。持卡端初始化时可以检查配套运行库的必需符号。实际使用某个后端时，不能悄悄跳过必需操作。</p>
   </details>
   <details class="context" id="engine-lifetime"><summary>④ 工作区与任务 · 直接移走通信源码会留下四个未解析符号</summary>
     <p>从同一组产物中移出 <code>comm_hccl.cpp.o</code> 和 HCOMM 后，严格链接留下四个 <code>dma_workspace_*</code> 引用。它们分别查询能力、分配工作区、查询通道数和释放工作区，调用来自 <a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/platform/onboard/host/device_runner_base.cpp#L3258-L3298">DeviceRunnerBase</a>。完整组严格链接通过。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a2a3/platform/onboard/host/comm_hccl.cpp#L1151-L1177">A2/A3 本卡 SDMA</a> 工作区随 Worker 持有，应在本卡路径保留。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a5/platform/onboard/host/comm_hccl.cpp#L994-L1013">A5 的域用 SDMA</a> 由通信器共享，关闭一个域不能破坏其他域。</p>
-    <p>A5 HBG 还有运行时耦合。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a5/platform/onboard/host/runtime_c_api.cpp#L70-L74">绑定通信器</a>会直接调用后端。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/platform/onboard/host/c_api_shared.cpp#L1937-L1945">获取 URMA 使用权</a>在弱符号缺失时直接返回成功。若改为延迟装载，需显式接好这一组调用。启用 URMA 的任务必须取得<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a5/platform/onboard/host/comm_hccl.cpp#L581-L590">队列使用权与域借用</a>，核对<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/platform/onboard/host/c_api_shared.cpp#L2789-L2794">本轮排空回执</a>后可以归还队列，<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/platform_comm/urma_run_lease.h#L35-L57">输出回拷</a>期间仍须保留域存储。</p>
+    <p>A5 HBG 还有运行时耦合。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a5/platform/onboard/host/runtime_c_api.cpp#L70-L74">绑定通信器</a>会直接调用后端。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/platform/onboard/host/c_api_shared.cpp#L1937-L1945">获取 URMA 使用权</a>在弱符号缺失时直接返回成功。因此还需核对使用权是否确实取得。启用 URMA 的任务必须取得<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a5/platform/onboard/host/comm_hccl.cpp#L581-L590">队列使用权与域借用</a>，核对<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/platform/onboard/host/c_api_shared.cpp#L2789-L2794">本轮排空回执</a>后可以归还队列，<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/platform_comm/urma_run_lease.h#L35-L57">输出回拷</a>期间仍须保留域存储。</p>
   </details>
   <h4 id="device-submit">A3 RDMA · 一次 PUT 涉及三种寿命</h4>
   <p><a href="https://github.com/hw-native-sys/simpler/pull/3647">#3647</a> 的会话供 AIV 内核复用。它说明设备侧代码仍须与内核配套编译。用户不必在 L3 上再管理一份设备提交会话。</p>
@@ -531,7 +539,7 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
     <dt>内核提交</dt><dd>一个 AIV 可复用<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/examples/a2a3/tensormap_and_ringbuffer/rdma_async_completion_demo/kernels/aiv/rdma_transfer.cpp#L63-L98">原生 AsyncSession</a>连续发起 PUT 和 GET。两笔操作各有完成记录。<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a2a3/platform/include/comm/async/backends/rdma/submit.h#L194-L232">提交判断</a>区分尚未发出和发出后登记失败。即使返回 <a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a2a3/platform/include/comm/async/backends/rdma/submit.h#L128-L137">REJECTED</a>，已提交数量也可能非零。未确认前不能盲目重发。</dd>
     <dt>任务与后继</dt><dd><a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a2a3/runtime/tensormap_and_ringbuffer/runtime/scheduler/scheduler.h#L1667-L1688">TMR 调度器</a>要求任务主体结束且全部完成条件满足，才放行后继。单个任务结束后，通信域仍可继续服务其他任务。</dd>
   </dl>
-  <div class="brief"><strong>建议的首个持卡验收</strong>　缺少设备通信后端时，单卡计算和本卡 SDMA 照常执行，显式建域请求在提交前报出缺少的能力。完整安装下，同一进程执行普通计算 → 建域传输 → 排空关域 → 再次计算。另用未完成的回拷和失败的清理验证<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/worker/chip_worker.cpp#L913-L957">资源及清理代码</a>不会过早释放。这是拆分后的验收目标。</div>
+  <div class="brief"><strong>回收验收</strong>　关闭某个域后，验证其他域和同一 Worker 上的计算可以继续。另用未完成的回拷和失败的清理验证<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/worker/chip_worker.cpp#L913-L957">资源及清理代码</a>不会过早释放。</div>
 </section>
 
 <section class="chapter outline" id="ch6">

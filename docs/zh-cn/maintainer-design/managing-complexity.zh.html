@@ -259,7 +259,7 @@ a{color:inherit}
 <div><b>架构</b><span>决定谁有权解释这条规则。平台解释硬件事件，调度器解释依赖，应用决定业务何时继续。</span></div>
 <div><b>自动化验证</b><span>用同一组调用和故障验证不同实现。增加后端时需要补适配和证据，调用者无需复制一份处理流程。</span></div>
 </div>
-<p class="note"><b>删除试验</b> 拿掉一层之后，若各调用者都要自己注册、等待和回滚，这层有价值。若只是少转发一遍同样的参数和错误码，就合并这层。L3 通信先明确 Platform 内部职责，只有独立装载、依赖隔离或版本约束确有收益时才拆独立 <code>.so</code>。</p>
+<p class="note"><b>删除试验</b> 拿掉一层之后，若各调用者都要自己注册、等待和回滚，这层有价值。若只是少转发一遍同样的参数和错误码，就合并这层。Platform 按资源职责分工。持卡端的计算和通信可以共用运行库，无需为 L3 单独拆出 <code>.so</code>。</p>
 </section>
 
 <section id="contract">
@@ -315,14 +315,14 @@ a{color:inherit}
 <p><b>公共接口评审</b>　先检查调用者是否真的需要创建、传递或释放新对象。若 Worker 已经确定执行方，端点可以推导。若同一 Worker 下有多种部署，让用户选择实际参与者。对端由域内成员和区间表达。交换成员顺序再测一次，能发现把 Worker ID 当成域内 rank 的错误。见<a href="communication-architecture.zh.html#rank-example">交互例子</a>和<a href="communication-architecture.zh.html#public-objects">公共对象清单</a>。</p>
 <p><b>访问能力评审</b>　要求提交者说明谁写入、谁读回、哪个事件保证可见。<a href="communication-architecture.zh.html#binding-order">A3 对照</a>中，按主线顺序先绑定再申请区间，CPU 与 ACL 都读到 731。推迟绑定仍返回 map，CPU 却读到 0，ACL 读到 731。用事件断言初始化顺序，再让预期消费者检验实际值。分别验证通知、数据和关闭后的拒绝。</p>
 <p><b>公共对象评审</b>　让提交者演示交换成员顺序、释放借用句柄、跨 Run 复用各自会发生什么。<a href="communication-architecture.zh.html#domain-region">Domain 和 Region</a> 可共用注册与清理机制，各自保留寻址和释放规则。若只搬运已有区间，避免要求用户再创建一组成员。</p>
-<p><b>动态库评审</b>　先说清少装哪个库、哪个进程仍能独立完成什么任务。<a href="communication-architecture.zh.html#platform-modules">Platform 的模块分工</a>与动态库数量分开决定。无卡 L3 优先验收 Host 安装包。纯计算要脱离通信 SDK 时，再把设备通信后端设为可选。</p>
-<p><b>两个会误导评审的成功结果</b>　只构建 Python 绑定仍可能把旧运行库带入 <a href="communication-architecture.zh.html#host-package">wheel</a>。动态库可以打开，<a href="communication-architecture.zh.html#load-tests">后端必需的弱符号</a>却可能无法解析。要求干净与已有产物两种目录、完整与缺库两种部署对照。最后在同一进程中先计算、再建域传输、关域后继续计算。</p>
+<p><b>部署评审</b>　以<a href="communication-architecture.zh.html#deployment-matrix">持卡主机</a>为基线。计算和通信栈配套安装，允许直接链接 HCOMM。L3 不绑定本地卡也能管理远端 L2。独立 CPU 集群仅是未来可能的场景，当前不为它增加专用安装包、通信后端或公共接口。</p>
+<p><b>按资源寿命验收</b>　普通计算无需创建用户通信域。涉及域管理的改动，可以让同一批 Worker 先计算、再建域传输、排空关域后继续计算。<a href="communication-architecture.zh.html#load-tests">缺库实验</a>用于诊断不完整安装。</p>
 <p>L3 可以是域的创建者、Host 窗口的借用者或传输的发起者。主线普通通信域以芯片 Worker 为成员。比如有序列表 <code>[1, 0]</code> 里，逻辑子节点 1 的域内 rank 是 0。MPI rank 标识进程，由控制层维护。设备编号、Worker ID、MPI rank、域内 rank 分开映射。</p>
 <p>两个 L3 协调任务可以用控制消息。两个端点传一段已注册的内存，可以直接评估点对点路径。需要共同维护有序成员、按 rank 解释窗口或执行集合操作时才引入相应的域。Host 发起传输或使用 Host DDR，均不足以证明任意 CPU 与 NPU 已能混编成域。</p>
 <div class="note"><b>评审时先问谁有权结束一项资源的使用。</b>外部进程借用域内一块窗口时，只需归还自己的映射。销毁域则要确认所有使用者已退出。若引擎工作区由多个域共用，关闭其中一个域也不能销毁其他域仍依赖的资源。</div>
 <details><summary>怎样审查一个新引擎的接入？</summary>
 <p>先画出存储持有者、连接或域的持有者和本次提交者。逐项标明谁创建、谁借用、什么信号允许归还。让一个域退出后，另一个域仍可完成传输。再让输出拷回晚于队列排空，检查内存能否一直保留。</p>
-<p>跨仓例子见<a href="communication-architecture.zh.html#domain-cleanup">A5 RDMA 的清理结果</a>。在 Simpler <code>96a7e26f4</code> 与对应的 pto-isa <code>b226bae3f</code> 中，调用销毁函数无法直接得知每项资源的清理结果。PR 应分别给出传输、排空和清理的证据。通过这三项来判断抽象能否复用，再按部署需求决定拆库。</p>
+<p>跨仓例子见<a href="communication-architecture.zh.html#domain-cleanup">A5 RDMA 的清理结果</a>。在 Simpler <code>96a7e26f4</code> 与对应的 pto-isa <code>b226bae3f</code> 中，调用销毁函数无法直接得知每项资源的清理结果。PR 应分别给出传输、排空和清理的证据。通过这三项来判断抽象能否复用。</p>
 </details>
 <details><summary>主线依据与必须保持的生命周期</summary>
 <p><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L45-L74">成员、域与复用</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L319-L341">Host 访问者</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/user/reference/python-api.md#L323-L328">等待与保活</a>　<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/comm-domain.md#L263-L283">会话代次</a></p>
@@ -384,10 +384,10 @@ a{color:inherit}
 <p>审查新增搬运路径的 PR，先问谁持有资源、谁必须在场，再检查下列三项。</p>
 <div class="rulelist">
 <div><b>谁有权执行？</b><span>Memory 核对存储身份、范围、有效期和本进程映射。Communication 核对所用的对端关系及注册。Platform 验证实际提交进程、设备上下文和引擎能否执行这次读写。L3 委托 L2 成功，只能证明 L2 路径可用。</span></div>
-<div><b>要装载哪些库？</b><span>让无卡 CPU 服务器上的 L3 在独立进程中完成 Host 拷贝，再按需启用 CPU 通信。检查实际装载的库，确保两条路径都能脱离 NPU 计算栈。另用单卡任务检查基础 ACL 拷贝是否被可选通信库阻断。</span></div>
+<div><b>执行进程在哪里？</b><span>以实际任务核对本机或远端 L2 如何使用所在主机的设备。进程没有绑定本地设备与整台主机没有设备分开判断。</span></div>
 <div><b>完成能证明什么？</b><span>控制引擎的完成信号。源仍在读取时禁止复用，目标尚不可见时阻止后继消费，最后一次访问结束前保持相关注册有效。放行后验证数据和边界。另在发出后注入登记失败，按<a href="#contract">第 02 节</a>核查排空和重试，防止换后端重复写入。</span></div>
 </div>
-<p class="note"><b>待拍板</b>公共 Copy 的入口与异步返回形式、可选引擎的装载粒度仍需确定。评审依据见<a href="communication-architecture.zh.html#copy-contract">拷贝语义与访问条件</a>和<a href="communication-architecture.zh.html#deployment-matrix">部署验收矩阵</a>。</p>
+<p class="note"><b>待拍板</b>公共 Copy 的入口与异步返回形式仍需确定。评审依据见<a href="communication-architecture.zh.html#copy-contract">拷贝语义与访问条件</a>和<a href="communication-architecture.zh.html#deployment-matrix">部署验收矩阵</a>。</p>
 <h3>记录三项能从代码里查到的成本</h3>
 <p>对照同类后端的接入，记录<strong>调用者新增的必填参数、重复判断同一规则的模块、按后端名称分支的调度路径</strong>。例如接入一种等价传输库，如果四类调用者各多出一个库名判断，即使每个函数都更短，维护成本也上升了。若确有新的可见性保证，就把它写成独立能力并给出测试。</p>
 <h3>一份可以直接用于 PR 的清单</h3>

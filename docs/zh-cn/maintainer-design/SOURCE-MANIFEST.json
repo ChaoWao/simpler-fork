@@ -1,6 +1,6 @@
 {
-  "published": "2026-12-16",
-  "branch_base": "9a505efe55a17c0d35535eaa53d30b56ed202d5f",
+  "published": "2026-12-17",
+  "branch_base": "b12f1d4c51c413f75eeb0b390aa30bfdc94344ec",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "track2716_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
@@ -206,25 +206,25 @@
     },
     {
       "path": "communication-architecture.zh.html",
-      "source_sha256": "f0892a346694e7b68a80dbec0c3192b17d00fccc791c701b078efa04161ce0fa",
-      "published_sha256": "424bb028903a2632c544f639225446d3844c6ca7843a0f35b79ec0e6b6219020",
+      "source_sha256": "7fb2c07868900965d735eaf7db961f2b497f838f4a8c9ea4344d93147cfa4a2f",
+      "published_sha256": "9b34e17f1eb4ea1da76c0337cbcb34b6e79091ec7cd274f2a0116da207c310ca",
       "source_baseline": "d805d5a6721b32ab4cec6be075fd8fa567415fd1",
       "observed_on": "2026-12-09",
-      "hardware_retested": true,
+      "hardware_retested": false,
       "local_board_guard_summary": {
         "passed": 11,
         "total": 16,
         "pre_existing_failures": 5
       },
       "export_scope": "移除内部方向索引与本地进展页链接。",
-      "revision_date": "2026-12-16",
+      "revision_date": "2026-12-17",
       "chapter_4_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "section_5_1_baseline": "28df3a08737af093158a3ed4b477a956445dcf14",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
       "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "hardware_scope": "仅 A3 单卡 L3 与 L2 的 Region 握手、双进程 VMM 对照。详见通信架构 §4.6。",
+      "hardware_scope": "本次核对部署约定和 Host 启动代码。既有实测按文章原有日期和版本保留。",
       "section_4_5_4_6_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
       "verification": {
         "test_date": "2026-12-16",
@@ -264,28 +264,32 @@
       },
       "section_4_7_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
       "section_5_4_probe_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24"
+      "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24",
+      "deployment_scope_baseline": "89868b03aac28c692656c52987a324ecc180ae54",
+      "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。"
     },
     {
       "path": "managing-complexity.zh.html",
-      "source_sha256": "e9d6667c1e20206b2a1c15733b787ca274529acd32850aad57096f09bff19188",
-      "published_sha256": "e9d6667c1e20206b2a1c15733b787ca274529acd32850aad57096f09bff19188",
+      "source_sha256": "4201f1aa36df2fdc81872355ab44502324047129d19d3641d02330720bef5614",
+      "published_sha256": "4201f1aa36df2fdc81872355ab44502324047129d19d3641d02330720bef5614",
       "source_baseline": "1eb879dd717595d685f0b8549407055feefdfa46",
       "observed_on": "2026-12-13",
-      "hardware_retested": true,
+      "hardware_retested": false,
       "example_revision": "a7e86607e1b93f7014bda2cf11885c8404fe8bd8",
       "local_board_guard_summary": {
         "passed": 11,
         "total": 16,
         "pre_existing_failures": 5
       },
-      "revision_date": "2026-12-16",
+      "revision_date": "2026-12-17",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
       "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "hardware_scope": "仅 A3 单卡 L3 与 L2 的 Region 握手、双进程 VMM 对照。详见通信架构 §4.6。",
-      "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24"
+      "hardware_scope": "本次核对部署约定和 Host 启动代码。既有实测按文章原有日期和版本保留。",
+      "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24",
+      "deployment_scope_baseline": "89868b03aac28c692656c52987a324ecc180ae54",
+      "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。"
     },
     {
       "path": "review/issue-map-2716.zh.html",
@@ -294,11 +298,11 @@
       "tree_observed_at": "2026-12-16T14:56:00+08:00",
       "open_issue_observed_at": "2026-12-16T14:56:00+08:00",
       "export_scope": "保留 GitHub 归属及讨论建议。内部任务索引仅限本地。",
-      "source_sha256": "a88f78a4089c3cf061b836681ed4cd5c440de3d99a101d18871dab3f0b7c9eee",
-      "published_sha256": "384b1081a3128bc50f12d9dfa63e46bbe9ecd65ba1bf648c486baf48349024b9",
-      "revision_date": "2026-12-16",
+      "source_sha256": "fbf18b468b05ee56f286fd310013d25c1c84610266125a3c1670c10a1e10a3f4",
+      "published_sha256": "993a15d91f7c45984d7f052650a8e8075de02c0b9dfcb4423cbef59fb39f2cfc",
+      "revision_date": "2026-12-17",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
-      "hardware_retested": true,
+      "hardware_retested": false,
       "local_board_guard_summary": {
         "passed": 11,
         "total": 16,
@@ -307,12 +311,14 @@
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
       "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "hardware_scope": "仅 A3 单卡 L3 与 L2 的 Region 握手、双进程 VMM 对照。详见通信架构 §4.6。",
+      "hardware_scope": "本次核对部署约定和 Host 启动代码。既有实测按文章原有日期和版本保留。",
       "tree_total": 80,
       "tree_open": 42,
       "open_issues": 174,
       "unique_issues": 212,
-      "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24"
+      "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24",
+      "deployment_scope_baseline": "89868b03aac28c692656c52987a324ecc180ae54",
+      "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。"
     }
   ],
   "omitted_local_references": [
@@ -389,7 +395,7 @@
   "doc_checks": {
     "passed": 11,
     "total": 16,
-    "observed_on": "2026-12-16",
+    "observed_on": "2026-12-17",
     "pre_existing_failures": [
       "doc-reachability",
       "gh-state",
@@ -397,16 +403,16 @@
       "open-coverage",
       "single-owner"
     ],
-    "comparison": "16 项中 11 项通过。检查前后五项未通过的结果及查询缺口相同。",
+    "comparison": "16 项中 11 项通过。编辑前后五项未通过的结果及查询缺口相同。",
     "prior_open_inventory": {
-      "queried": 282,
+      "queried": 299,
       "registered": 110,
-      "missing": 172
+      "missing": 189
     },
     "open_inventory": {
-      "queried": 282,
+      "queried": 299,
       "registered": 110,
-      "missing": 172
+      "missing": 189
     }
   },
   "pr_2893_review_head": "4f04c79446882dde96bb5b173bb7d584ef230afa",
