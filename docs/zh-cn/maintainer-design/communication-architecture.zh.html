@@ -105,7 +105,7 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
 .guide-title span { display: inline-block; }
 .chapter { margin: 0 0 2rem; }
 .chapter + .chapter { padding-top: 2rem; border-top: 2px solid #b4cacc; }
-.chapter :is(h2,h3,h4)[id], .chapter[id], .sec-no[id] { scroll-margin-top: var(--chapter-offset); }
+.chapter :is(h2,h3,h4,details)[id], .chapter[id], .sec-no[id] { scroll-margin-top: var(--chapter-offset); }
 .chapter > h2 { font-size: clamp(1.45rem,2.2vw,1.85rem); line-height: 1.3; margin: 0 0 .75rem; }
 .chapter > h3, .page-head h3 { font-size: clamp(1.08rem,1.6vw,1.35rem); margin: 1.6rem 0 .55rem; line-height: 1.4; }
 .page-head h3 { margin-top: 0; }
@@ -207,8 +207,8 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
 <header><div class="wrap"><span class="brand">simpler</span><span class="breadcrumb">通信架构</span></div></header>
 <nav class="chapter-nav" aria-label="章节"><div class="wrap"><a href="#ch1">第一章　物理架构</a><a href="#ch2">第二章　功能视角</a><a href="#ch3">第三章　组件视角</a>
 <a href="#ch4">第四章　通信域</a><a href="#ch5">第五章　Platform</a><a href="#ch6">第六章　Runtime</a></div></nav>
-<main class="wrap"><div class="guide-title"><h1>通信架构与访问能力</h1><p>讨论稿 · 2026-12-17　<span>前三章实现基线 <code>d805d5a6</code>　§5.1 <code>28df3a087</code>　建域、拷贝与部署 <code>96a7e26f4</code>　§4.5–4.7 与 §5.4 回环 <code>eba871485</code>　安装实测 <code>5d9d34482</code>　部署分工 <code>89868b03a</code></span></p>
-  <p class="scope">本文聚焦 <strong>Simpler 建域、链路和引擎能力</strong>。前三章从平台拓扑、访问任务和组件三个角度说明数据如何传输。第四至第六章讨论域、平台与执行时序。可直接查看<a href="#public-objects">公共对象</a>、<a href="#comm-boundary">职责图</a>、<a href="#engine-boundary">引擎资源</a>、<a href="#copy-contract">拷贝接口</a>、<a href="#deployment-matrix">部署范围</a>、<a href="#platform-modules">模块与动态库</a>和<a href="#s6-2">完成条件</a>。</p>
+<main class="wrap"><div class="guide-title"><h1>通信架构与访问能力</h1><p>讨论稿 · 2026-12-17　<span>前三章实现基线 <code>d805d5a6</code>　§5.1 <code>28df3a087</code>　建域、拷贝与部署 <code>96a7e26f4</code>　§4.5–4.7 与 §5.4 回环 <code>eba871485</code>　安装实测 <code>5d9d34482</code>　部署分工 <code>89868b03a</code>　§5.6 <code>bba607829</code></span></p>
+  <p class="scope">本文聚焦 <strong>Simpler 建域、链路和引擎能力</strong>。前三章从平台拓扑、访问任务和组件三个角度说明数据如何传输。第四至第六章讨论域、平台与执行时序。可直接查看<a href="#public-objects">公共对象</a>、<a href="#comm-boundary">职责图</a>、<a href="#engine-boundary">引擎资源</a>、<a href="#copy-contract">拷贝接口</a>、<a href="#deployment-matrix">部署范围</a>、<a href="#platform-modules">模块与动态库</a>、<a href="#caller-interfaces">调用者接口</a>和<a href="#s6-2">完成条件</a>。</p>
 </div><section id="ch1" class="chapter"><h2>第一章　平台与物理互联架构</h2>
   <div class="page-head">
     <div>
@@ -403,7 +403,7 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
 <section class="chapter outline" id="ch5">
   <h2>第五章　Platform 的统一接口与实现 <span class="draft">设计讨论</span></h2>
   <p class="intro">以 L3 从本机 L2 的 GM 读取一段数据为例。用户指定存储区间，执行进程和访问条件决定哪些搬运路径可用。</p>
-  <nav class="localnav" aria-label="按设计问题查找"><a href="#s5-1">5.1 资源归属</a><a href="#copy-contract">5.2 拷贝接口</a><a href="#s5-3">5.3 引擎与路径</a><a href="#deployment-matrix">5.4 部署范围</a><a href="#platform-modules">5.5 模块与资源寿命</a></nav>
+  <nav class="localnav" aria-label="按设计问题查找"><a href="#s5-1">5.1 资源归属</a><a href="#copy-contract">5.2 拷贝接口</a><a href="#s5-3">5.3 引擎与路径</a><a href="#deployment-matrix">5.4 部署范围</a><a href="#platform-modules">5.5 模块与资源寿命</a><a href="#caller-interfaces">5.6 调用者接口</a></nav>
   <h3 id="s5-1"><span class="sec-no">5.1</span> Platform 内部解耦与通信动态库</h3>
   <p><strong>建议先确定资源由谁持有，再决定库怎么装载。</strong> 逻辑 Worker 发出请求，实际执行进程按需装载相应能力。L3 和 L2 都可能用到通信能力。仅凭层级、芯片型号或引擎数量，无法决定要拆出几个 <code>.so</code>。</p>
   <p class="refs"><a href="review/issue-map-2716.zh.html#boundary">归属提案 C · Platform 与 Runtime</a>　<a href="https://github.com/hw-native-sys/simpler/issues/3400" target="_blank" rel="noopener">#3400</a> 讨论能力声明。同一运行库内的职责划分见<a href="#platform-modules">§5.5</a>。</p>
@@ -540,6 +540,41 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
     <dt>任务与后继</dt><dd><a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/a2a3/runtime/tensormap_and_ringbuffer/runtime/scheduler/scheduler.h#L1667-L1688">TMR 调度器</a>要求任务主体结束且全部完成条件满足，才放行后继。单个任务结束后，通信域仍可继续服务其他任务。</dd>
   </dl>
   <div class="brief"><strong>回收验收</strong>　关闭某个域后，验证其他域和同一 Worker 上的计算可以继续。另用未完成的回拷和失败的清理验证<a href="https://github.com/hw-native-sys/simpler/blob/5d9d3448276f4bca1605bfb085e94abfc01fdf24/src/common/worker/chip_worker.cpp#L913-L957">资源及清理代码</a>不会过早释放。</div>
+
+  <h3 id="caller-interfaces"><span class="sec-no">5.6</span> 用一次跨卡读取划分接口</h3>
+  <div class="brief"><strong>读完对端数据再计算，调用者需要决定什么？</strong> 应用选成员与数据，内核选操作和依赖，Runtime 决定何时放行消费任务。Platform 负责把请求送达，并给出完成证据。持卡主机配齐计算和通信栈，每次任务仍须满足自己的访问和资源条件。</div>
+  <div class="table-scroll copy-matrix"><table><caption>建议的三层接口 · 以 A5 URMA GET 为例，第一层有两类调用者</caption>
+    <thead><tr><th scope="col">接口和调用者</th><th scope="col">调用者表达什么</th><th scope="col">下层保证什么</th></tr></thead>
+    <tbody>
+    <tr><th scope="row">① 应用编排</th><td data-label="调用者表达什么">选域成员与窗口，把输入和输出交给指定 Worker。专用内核需要 URMA 时，建域就申请工作区。</td><td data-label="下层保证什么">提交时核对实际执行成员与域的有效期。由执行端解析本地上下文。MPI 进程编号和设备地址留在实现内。</td></tr>
+    <tr><th scope="row">① 设备内核与编排</th><td data-label="调用者表达什么">选择对端、GET 方向和区间。编排声明可延迟完成，消费任务依赖读取结果。</td><td data-label="下层保证什么">把窗口内的偏移换成引擎可用的地址，检查范围，分段提交并登记完成条件。</td></tr>
+    <tr><th scope="row">② Runtime 调用 Platform</th><td data-label="调用者表达什么">提供运行上下文与请求，接收并跟踪完成条件。按任务依赖放行后继，处理失败和退出。</td><td data-label="下层保证什么">报告已投递数、已登记数和错误。按引擎判断未完成、完成或失败。另给出队列已排空的证据。</td></tr>
+    <tr><th scope="row">③ Platform 内部</th><td data-label="调用者表达什么">用实际执行进程、内存范围、对端、操作和可用资源选择实现。</td><td data-label="下层保证什么">Memory 管存储与本地映射，Communication 管成员与注册，传输实现管理队列、分段及完成判据。可以共用运行库。</td></tr>
+    </tbody>
+  </table></div>
+  <p><strong>参数取舍</strong>　更换同语义后端时，应用和调度策略应保持不变。能从部署推导的配置交给实现。会改变资源预算、指令选择、可见性或失败恢复的要求，在相应调用层显式声明。基础拷贝沿用<a href="#copy-contract">区间语义</a>，无需为每种引擎发明一套公共对象。</p>
+  <details class="context" id="app-binding"><summary>应用 · 为什么普通任务可以省掉设备地址，专用内核还要检查工作区？</summary>
+    <p>主线的 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l3/allreduce/main.py#L149-L173">L3 AllReduce</a> 将 <code>domain.device_ctx</code> 当作整数传给内核。建议普通任务沿用<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l4/vector_add_mpi_direct_l3/test_vector_add_mpi_direct_l3.py#L119-L125">已有的绑定方式</a>。例如成员顺序为 <code>[1, 0]</code>，向 Worker 1 提交就用 <code>args.add_domain_context(handle, 0)</code>。这里的 0 是执行者的域内 rank。内核另选读取的对端。<a href="#rank-example">切换成员顺序查看映射</a>。</p>
+    <p><a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/task_interface.py#L990-L1006">绑定参数</a>记录域身份、代次、rank 与标量位置。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L385-L391">单任务</a>和<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L514-L520">成组提交</a>都在派发时<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L15164-L15222">核对目标</a>。这条入口没有引擎需求参数。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/tests/st/a5/host_build_graph/urma_device/test_urma_device.py#L32-L59">A5 专用内核</a>建域时申请 URMA，再用 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/task_interface.py#L1380-L1401">device_context(worker, workspace_engines=…)</a> 检查工作区。这里传 Worker ID。合并入口的前提是同时保留目标和工作区检查。</p>
+    <p><strong>模拟对照</strong>　A2/A3 模拟环境，两个本机 L2，保留原内核。主线样例与临时改用 <code>chip_args.add_domain_context(handle, domain.domain_rank)</code> 的样例均通过。绑定版把成员从 <code>[0, 1]</code> 改为 <code>[1, 0]</code>，保持提交顺序不变，两个输出仍逐元素符合预期。此时误用 Worker ID 充当 rank，提交被拒。另用未申请 URMA 的域调用引擎检查入口，取上下文时即被拒。</p>
+    <p>控制层也可自行处理默认值。<a href="https://github.com/hw-native-sys/simpler/pull/3661">#3661</a> 在 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/mpi_direct_runtime.py#L124-L166">A5 Direct MPI 初始化</a>时按本机接口生成临时选项，保留显式 UCX 设置。此处选择控制通信所用网卡，设备传输仍要独立检查 URMA 能力。</p>
+  </details>
+  <details class="context" id="kernel-binding"><summary>Kernel · 哪些代码属于算法，哪些值得封装？</summary>
+    <p><a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/tests/st/a5/host_build_graph/urma_device/kernels/orchestration/transfer.cpp#L34-L47">GET 的编排</a>声明 <code>set_may_defer(true)</code>，把消费任务挂到读取任务之后。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/tests/st/a5/host_build_graph/urma_device/kernels/aiv/transfer.cpp#L52-L98">AIV 内核</a>选另一个成员，在本地同布局窗口中算偏移，再以对端注册地址构造 <code>UrmaTget</code>。AIV 触发请求，URMA 执行访问。</p>
+    <p><strong>建议</strong>　保留对端选择、读写方向、范围及依赖。把同布局窗口的地址换算收进设备侧函数。现有 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/a5/platform/include/comm/async/backends/urma/detail/request.h#L118-L135">peer_mr_ptr</a> 只把基址与偏移相加。应先验证成员、注册和窗口布局，再检查起点与长度。要求 <code>offset ≤ size</code> 且 <code>nbytes ≤ size − offset</code>，避免跨出可用区间。</p>
+    <p>同一设备侧提交入口 <code>send_request_entry</code> 在 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/a5/runtime/tensormap_and_ringbuffer/runtime/backend/urma/urma_completion_kernel.h#L94-L103">TMR</a> 和 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/a5/runtime/host_build_graph/runtime/backend/urma/urma_completion_kernel.h#L138-L172">HBG</a> 各有适配。<a href="https://github.com/hw-native-sys/simpler/pull/3659">#3659</a> 的优化只涉及 PUT。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/a5/platform/include/comm/async/backends/urma/submit.h#L401-L414">单队列且一条工作请求能装下时</a>可以走专用路径。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/tests/ut/cpp/a5/runtime/host_build_graph/test_urma_requests.cpp#L164-L191">超过分段上限的用例</a>会登记多个完成条件。应用无需按分段数构图。</p>
+  </details>
+  <details class="context" id="runtime-binding"><summary>Runtime · 为什么必须分别判断提交、放行后继和回收？</summary>
+    <p><strong>提交</strong>　<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/common/platform_comm/async/types.h#L44-L71">现有内部结果</a>区分投递与登记。<code>BUSY</code> 保证本次未投递，可以重试这一笔。A3 RDMA 可能<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/a2a3/platform/include/comm/async/backends/rdma/submit.h#L201-L225">先投递成功、再登记失败</a>，这时 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/a2a3/platform/include/comm/async/backends/rdma/submit.h#L128-L137">REJECTED 仍携带已投递数</a>。失败路径要保活并收尾，按布尔返回值整批重放可能重复写入。</p>
+    <p><strong>放行</strong>　<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/a5/runtime/tensormap_and_ringbuffer/runtime/scheduler/scheduler.h#L1529-L1548">TMR 调度器</a>等待任务主体结束且所有条件满足。Platform 判定各个完成条件，Runtime 决定何时轮询、等待和放行。对下游可见性的约定见<a href="#s6-2">第六章</a>。</p>
+    <p><strong>回收</strong>　以 HBG 的 URMA 排空报告为例，Host 看到<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/common/platform/onboard/host/c_api_shared.cpp#L2763-L2794">本次运行代次匹配且状态为 READY</a>才归还队列。任务失败只说明不能放行正常后继。回收还需证明引擎已停止访问。</p>
+  </details>
+  <details class="context" id="platform-conditions"><summary>Platform · 两条等待条件能否合并，应该由谁判断？</summary>
+    <p><strong>建议由引擎实现判断一条是否覆盖另一条，Runtime 决定是否采用合并优化。</strong> A5 URMA 用发送队列基本块数（BB）与完成记录数（CQE）共同标识进度。对同一队列，<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/a5/runtime/tensormap_and_ringbuffer/runtime/async_wait.h#L70-L102">TMR 的覆盖判断</a>允许两条条件的 CQE 序号相同而 BB 不同。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/a5/platform/include/comm/async/backends/urma/cq_row.h#L88-L125">Platform 检查已完成前缀</a>时，同一个 CQE 序号要求 BB 一致。</p>
+    <p><strong>CPU 构造对照</strong>　在<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/tests/ut/cpp/a5/runtime/tensormap_and_ringbuffer/test_urma_completion_scheduler.cpp#L587-L694">现有队列测试</a>之外，给同一行构造第一条完成记录，让它推进两个基本块。把目标 <code>(BB, CQE) = (1, 1)</code> 和 <code>(2, 1)</code> 先后交换顺序送入<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/src/a5/runtime/tensormap_and_ringbuffer/runtime/async_wait.h#L358-L379">等待列表</a>，两次都只留下后者且查询成功。此时单查前者会失败。作为对照，两条相同的 <code>(2, 1)</code> 合并后和单查都成功。</p>
+    <p>实验确认两处判断存在差异。正常提交能否产生这对矛盾目标仍需从生产路径证明。建议复用后端判据，无法证明覆盖时分别检查，并用两种到达顺序保证错误不会被合并隐藏。</p>
+  </details>
+  <p class="refs">2026-12-17 · main <code>bba607829</code> · 143 个 Python、390 个 C++ 定向用例通过。额外对照来自本机模拟和 CPU 队列测试，未以此验收实卡或双机。<a href="managing-complexity.zh.html#caller-review">评审时应看什么</a>　<a href="review/issue-map-2716.zh.html#interface-owners">按职责查验收入口</a></p>
 </section>
 
 <section class="chapter outline" id="ch6">
@@ -561,6 +596,13 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
 </section>
 </main>
 <script>
+function openLinkedDetails() {
+  const target = document.getElementById(location.hash.slice(1));
+  if (target instanceof HTMLDetailsElement) target.open = true;
+}
+window.addEventListener('hashchange', openLinkedDetails);
+openLinkedDetails();
+
 document.getElementById('rank-example').addEventListener('change', event => {
   const first = Number(event.target.value);
   const second = 1 - first;

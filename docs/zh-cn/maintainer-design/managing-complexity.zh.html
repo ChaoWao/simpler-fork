@@ -233,6 +233,7 @@ a{color:inherit}
 <p class="lead">每多一种通信后端，应用、Worker 和调度器要多学几条规则？<br class="wide">理想情况下，只有平台适配器需要理解新后端。调用者沿用原有接口和判断规则。</p>
 <div class="meta">设计建议 <span>·</span> 部署与通信案例 <a href="https://github.com/hw-native-sys/simpler/tree/1eb879dd717595d685f0b8549407055feefdfa46">main 1eb879dd7</a> <span>·</span> 2026-12-13</div>
 <div class="meta"><a href="#copy-review">Copy 评审</a> <span>·</span> <a href="https://github.com/hw-native-sys/simpler/tree/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e">main 96a7e26f4</a> <span>·</span> 2026-12-15</div>
+<div class="meta"><a href="#caller-review">调用者接口</a> <span>·</span> <a href="https://github.com/hw-native-sys/simpler/tree/bba6078293474ea1ccfc3258b3eafa79912010f0">main bba607829</a> <span>·</span> 2026-12-17</div>
 </header>
 
 <section id="impact">
@@ -388,6 +389,13 @@ a{color:inherit}
 <div><b>完成能证明什么？</b><span>控制引擎的完成信号。源仍在读取时禁止复用，目标尚不可见时阻止后继消费，最后一次访问结束前保持相关注册有效。放行后验证数据和边界。另在发出后注入登记失败，按<a href="#contract">第 02 节</a>核查排空和重试，防止换后端重复写入。</span></div>
 </div>
 <p class="note"><b>待拍板</b>公共 Copy 的入口与异步返回形式仍需确定。评审依据见<a href="communication-architecture.zh.html#copy-contract">拷贝语义与访问条件</a>和<a href="communication-architecture.zh.html#deployment-matrix">部署验收矩阵</a>。</p>
+<h3 id="caller-review">同一项能力换后端，谁需要改代码？</h3>
+<p>先写出执行这项任务必需的选择。若用户得到的效果、资源预算、完成条件和失败处理都相同，替换实现应当只改 Platform 的适配代码。专用内核需要匹配新指令时，改动可以到达内核和它的资源声明。逐层核对<a href="communication-architecture.zh.html#caller-interfaces">跨卡读取示例</a>。</p>
+<div class="rulelist">
+<div><b>应用是否多传了可以推导的参数？</b><span>把域成员次序对调，保持任务目标不变，检查结果和错误目标拒绝。普通任务优先用<a href="communication-architecture.zh.html#app-binding">域上下文绑定</a>。专用内核的工作区约束应明确保留。</span></div>
+<div><b>内核是否在维护队列？</b><span>固定对端、区间与依赖，改变传输长度跨越分段上限。<a href="https://github.com/hw-native-sys/simpler/pull/3659">#3659</a> 把单条请求的 PUT 优化留在后端。核对单段和多段的结果、区间边界与后继放行。</span></div>
+<div><b>调度器是否重复解释硬件计数？</b><span>让引擎实现判断条件之间的覆盖关系。对同一组输入分别合并和逐条查询，检查两种到达顺序。<a href="communication-architecture.zh.html#platform-conditions">A5 URMA 构造对照</a>说明合并可能隐藏单查能发现的错误。</span></div>
+</div>
 <h3>记录三项能从代码里查到的成本</h3>
 <p>对照同类后端的接入，记录<strong>调用者新增的必填参数、重复判断同一规则的模块、按后端名称分支的调度路径</strong>。例如接入一种等价传输库，如果四类调用者各多出一个库名判断，即使每个函数都更短，维护成本也上升了。若确有新的可见性保证，就把它写成独立能力并给出测试。</p>
 <h3>一份可以直接用于 PR 的清单</h3>

@@ -1,6 +1,6 @@
 {
   "published": "2026-12-17",
-  "branch_base": "b12f1d4c51c413f75eeb0b390aa30bfdc94344ec",
+  "branch_base": "d46673888381913c572a83cb82bd3120cae2f0e2",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "track2716_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
@@ -206,8 +206,8 @@
     },
     {
       "path": "communication-architecture.zh.html",
-      "source_sha256": "7fb2c07868900965d735eaf7db961f2b497f838f4a8c9ea4344d93147cfa4a2f",
-      "published_sha256": "9b34e17f1eb4ea1da76c0337cbcb34b6e79091ec7cd274f2a0116da207c310ca",
+      "source_sha256": "b291ba12a0d0088bf9bead58e623eeb4ede066502667d9f17a9a2dd61d93d6d5",
+      "published_sha256": "0b7e4311ff531fe215ef4f7e8dfdcf6ad130587945e68153e130d2fdc0a5fddd",
       "source_baseline": "d805d5a6721b32ab4cec6be075fd8fa567415fd1",
       "observed_on": "2026-12-09",
       "hardware_retested": false,
@@ -224,7 +224,7 @@
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
       "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "hardware_scope": "本次核对部署约定和 Host 启动代码。既有实测按文章原有日期和版本保留。",
+      "hardware_scope": "本次验证采用 CPU 与 A2/A3 模拟运行库。实卡与双机证据按各自原有日期和版本保留。",
       "section_4_5_4_6_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
       "verification": {
         "test_date": "2026-12-16",
@@ -260,18 +260,28 @@
           "process": "两种安装均执行本地 CPU 子进程并拒绝无芯片目标的芯片任务。模拟 L2 为装载对照。",
           "device_runtime": "A2/A3 TMR Host 配置、链接、装载及符号替身。绑定来自 eba871485，绑定和公共 Worker 源码与主线相同。",
           "limitations": "未执行新实卡内核、物理无卡机或跨机验证。A5 与设备侧 RDMA 依源码分析。"
+        },
+        "caller_interfaces": {
+          "baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0",
+          "date": "2026-12-17",
+          "python_passed": 143,
+          "cpp_passed": 390,
+          "cpp_targets": 12,
+          "allreduce": "A2/A3 双成员模拟。主线示例与绑定方式通过，绑定方式交换成员顺序后也通过。错配目标、缺少工作区分别拒绝。",
+          "urma": "CPU 队列对照。两种到达顺序均合并同一 CQE 序号下不同 BB 目标，逐条检查可发现矛盾。尚未证明正常提交会产生这组输入。"
         }
       },
       "section_4_7_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
       "section_5_4_probe_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
       "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24",
       "deployment_scope_baseline": "89868b03aac28c692656c52987a324ecc180ae54",
-      "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。"
+      "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。",
+      "caller_interface_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0"
     },
     {
       "path": "managing-complexity.zh.html",
-      "source_sha256": "4201f1aa36df2fdc81872355ab44502324047129d19d3641d02330720bef5614",
-      "published_sha256": "4201f1aa36df2fdc81872355ab44502324047129d19d3641d02330720bef5614",
+      "source_sha256": "916154846fe6478d7b1badedc779f919d56db9e19dae079a45b39e3a28bf67a0",
+      "published_sha256": "916154846fe6478d7b1badedc779f919d56db9e19dae079a45b39e3a28bf67a0",
       "source_baseline": "1eb879dd717595d685f0b8549407055feefdfa46",
       "observed_on": "2026-12-13",
       "hardware_retested": false,
@@ -286,10 +296,11 @@
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
       "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "hardware_scope": "本次核对部署约定和 Host 启动代码。既有实测按文章原有日期和版本保留。",
+      "hardware_scope": "本次验证采用 CPU 与 A2/A3 模拟运行库。实卡与双机证据按各自原有日期和版本保留。",
       "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24",
       "deployment_scope_baseline": "89868b03aac28c692656c52987a324ecc180ae54",
-      "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。"
+      "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。",
+      "caller_interface_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0"
     },
     {
       "path": "review/issue-map-2716.zh.html",
@@ -298,8 +309,8 @@
       "tree_observed_at": "2026-12-16T14:56:00+08:00",
       "open_issue_observed_at": "2026-12-16T14:56:00+08:00",
       "export_scope": "保留 GitHub 归属及讨论建议。内部任务索引仅限本地。",
-      "source_sha256": "fbf18b468b05ee56f286fd310013d25c1c84610266125a3c1670c10a1e10a3f4",
-      "published_sha256": "993a15d91f7c45984d7f052650a8e8075de02c0b9dfcb4423cbef59fb39f2cfc",
+      "source_sha256": "3b7ada2f68930e14cbe5a307e764c16a76b3b3a2fccbdaa88c1dafbdb288a26b",
+      "published_sha256": "68e64bee4f36264a2a78294c9dde88f7428a959a0a58af36af8428a2263a7c7d",
       "revision_date": "2026-12-17",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "hardware_retested": false,
@@ -311,14 +322,15 @@
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
       "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "hardware_scope": "本次核对部署约定和 Host 启动代码。既有实测按文章原有日期和版本保留。",
+      "hardware_scope": "本次验证采用 CPU 与 A2/A3 模拟运行库。实卡与双机证据按各自原有日期和版本保留。",
       "tree_total": 80,
       "tree_open": 42,
       "open_issues": 174,
       "unique_issues": 212,
       "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24",
       "deployment_scope_baseline": "89868b03aac28c692656c52987a324ecc180ae54",
-      "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。"
+      "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。",
+      "caller_interface_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0"
     }
   ],
   "omitted_local_references": [
@@ -405,14 +417,14 @@
     ],
     "comparison": "16 项中 11 项通过。编辑前后五项未通过的结果及查询缺口相同。",
     "prior_open_inventory": {
-      "queried": 299,
+      "queried": 301,
       "registered": 110,
-      "missing": 189
+      "missing": 191
     },
     "open_inventory": {
-      "queried": 299,
+      "queried": 301,
       "registered": 110,
-      "missing": 189
+      "missing": 191
     }
   },
   "pr_2893_review_head": "4f04c79446882dde96bb5b173bb7d584ef230afa",
