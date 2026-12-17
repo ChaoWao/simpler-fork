@@ -156,6 +156,21 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
   .rank-demo .domain-flow { margin:.4rem 0; }
   .rank-demo code, #ch4 code { overflow-wrap:anywhere; }
   .rank-demo p { line-height:1.65; margin:.55rem 0 0; }
+  #app-paths .domain-flow { margin-bottom:.3rem; }
+  #app-paths .lane b { display:block; margin-bottom:.2rem; }
+  #app-paths [data-route] { margin-top:.3rem; }
+  #app-paths:has(input:checked) [data-route] { display:none; }
+  #app-paths:has(input[value="mpi"]:checked) [data-route="mpi"],
+  #app-paths:has(input[value="mailbox"]:checked) [data-route="mailbox"],
+  #app-paths:has(input[value="tree"]:checked) [data-route="tree"] { display:block; }
+  #ch4 .api-example { max-width:100%; overflow:auto; background:#142e3b; color:#f0f8fa; padding:1rem; line-height:1.5; font-size:.89rem; border-radius:.55rem; }
+  #ch4 .api-example code { padding:0; color:inherit; background:none; white-space:pre; }
+  #ch4 .api-block { margin: .8rem 0; padding: .7rem 1rem; background:#fff; border:1px solid #c9d9de; border-radius:.55rem; }
+  #ch4 .api-block summary { font-weight:650; line-height:1.6; }
+  @media print {
+    #app-paths:has(input:checked) [data-route] { display:block; }
+    #ch4 .api-example code { white-space:pre-wrap; }
+  }
   .rank-demo .index-note { color:#603f16; font-size:.93rem; }
   #ch4 .roles dd { min-width:0; overflow-wrap:anywhere; }
   .domain-paths { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; margin:1rem 0; }
@@ -207,8 +222,8 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
 <header><div class="wrap"><span class="brand">simpler</span><span class="breadcrumb">通信架构</span></div></header>
 <nav class="chapter-nav" aria-label="章节"><div class="wrap"><a href="#ch1">第一章　物理架构</a><a href="#ch2">第二章　功能视角</a><a href="#ch3">第三章　组件视角</a>
 <a href="#ch4">第四章　通信域</a><a href="#ch5">第五章　Platform</a><a href="#ch6">第六章　Runtime</a></div></nav>
-<main class="wrap"><div class="guide-title"><h1>通信架构与访问能力</h1><p>讨论稿 · 2026-12-17　<span>前三章实现基线 <code>d805d5a6</code>　§5.1 <code>28df3a087</code>　建域、拷贝与部署 <code>96a7e26f4</code>　§4.5–4.7 与 §5.4 回环 <code>eba871485</code>　安装实测 <code>5d9d34482</code>　部署分工 <code>89868b03a</code>　§5.6 <code>bba607829</code></span></p>
-  <p class="scope">本文聚焦 <strong>Simpler 建域、链路和引擎能力</strong>。前三章从平台拓扑、访问任务和组件三个角度说明数据如何传输。第四至第六章讨论域、平台与执行时序。可直接查看<a href="#public-objects">公共对象</a>、<a href="#comm-boundary">职责图</a>、<a href="#engine-boundary">引擎资源</a>、<a href="#copy-contract">拷贝接口</a>、<a href="#deployment-matrix">部署范围</a>、<a href="#platform-modules">模块与动态库</a>、<a href="#caller-interfaces">调用者接口</a>和<a href="#s6-2">完成条件</a>。</p>
+<main class="wrap"><div class="guide-title"><h1>通信架构与访问能力</h1><p>讨论稿 · 2026-12-17　<span>前三章实现基线 <code>d805d5a6</code>　§5.1 <code>28df3a087</code>　建域、拷贝与部署 <code>96a7e26f4</code>　§4.5–4.7 与 §5.4 回环 <code>eba871485</code>　安装实测 <code>5d9d34482</code>　部署分工 <code>89868b03a</code>　§4.8 与 §5.6 <code>bba607829</code></span></p>
+  <p class="scope">本文聚焦 <strong>Simpler 建域、链路和引擎能力</strong>。前三章从平台拓扑、访问任务和组件三个角度说明数据如何传输。第四至第六章讨论域、平台与执行时序。写应用先看<a href="#application-api">应用接口与可运行示例</a>。另见<a href="#public-objects">公共对象</a>、<a href="#comm-boundary">职责图</a>、<a href="#engine-boundary">引擎资源</a>、<a href="#copy-contract">拷贝接口</a>、<a href="#deployment-matrix">部署范围</a>、<a href="#platform-modules">模块与动态库</a>、<a href="#caller-interfaces">调用者接口</a>和<a href="#s6-2">完成条件</a>。</p>
 </div><section id="ch1" class="chapter"><h2>第一章　平台与物理互联架构</h2>
   <div class="page-head">
     <div>
@@ -248,7 +263,7 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
 <section class="chapter outline" id="ch4">
   <h2>第四章　谁需要建域，谁负责释放？ <span class="draft">主线证据与设计建议</span></h2>
   <p class="intro">同样是 L3 要读一块数据，可能只需映射一段内存，也可能要和对端协商，还可能要求一组设备共同建立窗口。选择依据是参与者需要共同维护什么状态。</p>
-  <nav class="localnav" aria-label="按通信职责查找"><a href="#comm-boundary">职责图</a><a href="#s4-1">参与者</a><a href="#s4-2">共享与建域</a><a href="#s4-3">发布与退出</a><a href="#engine-boundary">引擎资源</a><a href="#public-objects">公共对象</a><a href="#hardware-contract">实卡与接口保证</a><a href="#domain-region">域与 Region</a></nav>
+  <nav class="localnav" aria-label="按通信职责查找"><a href="#comm-boundary">职责图</a><a href="#s4-1">参与者</a><a href="#s4-2">共享与建域</a><a href="#s4-3">发布与退出</a><a href="#engine-boundary">引擎资源</a><a href="#public-objects">公共对象</a><a href="#hardware-contract">实卡与接口保证</a><a href="#domain-region">域与 Region</a><a href="#application-api">应用接口与示例</a></nav>
   <h3 id="comm-boundary">建议的 Platform 职责图</h3>
   <p><strong>Communication 应独立负责参与者之间的关系。</strong> 点对点路径可以只维护会话和对端信息。需要共同解释成员次序、窗口和有效期时，再建立 CommDomain。Engine 负责执行操作，供内存访问与通信共用。模块可以先在同一个库内实现。</p>
   <div class="domain-flow" role="group" aria-label="逻辑职责与依赖方向">
@@ -398,6 +413,148 @@ figure { background: var(--paper); border: 1px solid #c8d7da; border-radius: 12p
   <p><strong>统一到哪一层</strong>　内部可共用端点解析、存储引用、范围校验、映射或注册、代次检查、失败回滚和最后一次使用后的回收。域保留成员顺序、每个窗口的布局和跨轮次复用规则。Region 保留谁提供存储、谁负责归还以及数据与信号之间的可见性。公有接口无需让用户填写两套互斥的参数。</p>
   <p><strong>复用已有窗口</strong>　若域已经拥有目标窗口，优先借用该窗口的区间。仅在应用另需数据区与信号的组合语义时，才考虑提供借用视图。关闭视图归还借用，销毁域仍由创建者负责。这是接口建议，尚未把任意域窗口接入 Region。</p>
   <p class="refs">主线 <code>eba871485</code> 的九个定向 CPU 与模拟测试通过，包括<a href="https://github.com/hw-native-sys/simpler/blob/eba871485dc4ef71f3d55b351a04e6c35461142b/tests/ut/py/test_comm_domain.py#L419-L449">成员调序冲突</a>与句柄释放。该组单独复核，不与 §4.6 累加。面向 main 的 <a href="https://github.com/hw-native-sys/simpler/pull/2635">#2635</a> <code>05a058f9c</code> 允许<a href="https://github.com/hw-native-sys/simpler/blob/05a058f9c85c59b0583be014813022fda5539c13/python/simpler/orchestrator.py#L726-L735">显式选成员</a>，仍有<a href="https://github.com/hw-native-sys/simpler/blob/05a058f9c85c59b0583be014813022fda5539c13/python/simpler/comm_region.py#L1030-L1046">双端点约束</a>。成员选法可以一致，资源寿命分别定义。</p>
+
+  <h3 id="application-api"><span class="sec-no">4.8</span> 应用开发者怎样写通信程序？</h3>
+  <div class="brief"><strong>先确定任务需要共享什么。</strong> 只把张量交给另一个 Worker，用任务参数。要按成员读写各自的窗口，用 Domain。一个提供者与使用者持续交换数据和信号，用 Region。下面的入口均可在 <code>bba607829</code> 找到，取舍和后续设计单列。</div>
+  <dl class="roles">
+    <dt>派发任务</dt><dd>在部署处配置 Worker 树，<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L9201-L9217">register</a> 返回可调度的句柄。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L16392-L16397">create_buffer</a> 创建共享 Host 存储，<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/buffer.py#L505-L521">buffer.tensor(…)</a> 描述视图。用 <code>TaskArgs.add_tensor</code> 传给已注册的任务。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L343-L363">submit_next_level</a> 指定执行 Worker。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L16908-L16919">run</a> 等待本轮完成，<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L16814-L16828">submit</a> 返回整轮的完成句柄。</dd>
+    <dt>搬运字节</dt><dd>已有 Host 与 Device Buffer，使用 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L1083-L1097">copy_to / copy_from</a> 指定偏移和字节数。Device 源域内用 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L846-L872">copy_to_domain / copy_from_domain</a> 指定 rank 与具名区间。Host 源域按<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/docs/comm-domain.md#L110-L119">共享映射</a>读写。子芯片临时存储可用 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L1049-L1063">alloc_child_tensor</a> 分配，由调用者负责释放。</dd>
+    <dt>多成员窗口</dt><dd><a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L677-L709">allocate_domain(members=…)</a> 确定成员顺序和布局。<code>d.member(r).buffers[name]</code> 选成员区间，<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/task_interface.py#L990-L1006">args.add_domain_context(d, r)</a> 绑定执行成员。对端由内核另选。成员顺序和窗口大小影响执行，调用者必须能控制。</dd>
+    <dt>共享一区间</dt><dd><a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L936-L956">create_worker_chip_region</a> 用于数据区与计数器。需要既定的单生产者单消费者协议时可选 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker_chip_message_queue.py#L117-L135">create_worker_chip_queue</a>。应用决定队列布局、背压和停止协议。分工见<a href="#domain-region">§4.7</a>。</dd>
+  </dl>
+
+  <fieldset class="rank-demo" id="app-paths">
+    <legend>切换执行路径，看哪些参数可以共用</legend>
+    <label><input type="radio" name="app-route" value="mpi" checked> L3 · Direct MPI</label>
+    <label><input type="radio" name="app-route" value="mailbox"> L3 · 本机 mailbox</label>
+    <label><input type="radio" name="app-route" value="tree"> L4 · 跨两个 L3</label>
+    <div aria-live="polite">
+      <div data-route="mpi">
+        <div class="domain-flow">
+          <div class="lane"><b>Direct MPI · 两个 L2</b><span><code>members=[1, 0]</code>，rank 0 交给 Worker 1。两个执行进程报告的 <code>local_worker_id</code> 都是 0。</span></div>
+          <div class="lane"><b>建域与使用</b><span>本机回环也要求保留域。在回调外进入 <code>d.request()</code>，在里面发起使用该域的各次 Run。</span></div>
+        </div>
+        <p>主线对包含<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L6977-L6978">远端或 Direct MPI 子节点</a>的 L3 域要求<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L11973-L11991">Device 源窗口且不配置域工作区</a>。这条检查只针对域参数。<a href="#engine-boundary">Worker 自有资源</a>另行判断。</p>
+      </div>
+      <div data-route="mailbox">
+        <div class="domain-flow">
+          <div class="lane"><b>mailbox · 两个本机 L2</b><span><code>members=[1, 0]</code>，rank 0 仍交给 Worker 1。本地成员编号依次为 1、0。</span></div>
+          <div class="lane"><b>建域与使用</b><span>只用一次时可在编排回调内 <code>with orch.allocate_domain(…) as d</code>。需要跨 Run 使用时可沿用保留域写法。</span></div>
+        </div>
+        <p>主线 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l3/allreduce/main.py#L134-L173">AllReduce 示例</a>显式选择 mailbox。直接去掉这一选项时，独立 A2/A3 TMR 设备 Worker 通常<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L6795-L6807">默认走 Direct MPI</a>，临时域写法会触发另一条路径的限制。</p>
+      </div>
+      <div data-route="tree">
+        <div class="domain-flow">
+          <div class="lane"><b>L4 · 两个 L3 各带一个 L2</b><span><code>members=[(0, 0), (1, 0)]</code>。L4 选节点，节点内的 L3 再选本地 Worker 0。</span></div>
+          <div class="lane"><b>借用已建立的域</b><span>L4 持有域，L3 通过 <code>orch.get_domain(ref)</code> 借用。只能使用本节点获授的映射，释放由创建者负责。</span></div>
+        </div>
+        <p>只传标量引用时，拥有者须在<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/docs/comm-domain.md#L121-L135">当前 Run 登记本次使用</a>。子节点查到引用只证明本节点已有授权。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L12657-L12691">get_domain</a> 核对授权后仅填入本节点的 Buffer。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/task_interface.py#L1603-L1610">借用句柄</a>不能接管释放。</p>
+      </div>
+    </div>
+    <p class="index-note"><strong>共同规则</strong>　域内 rank 是成员表下标。派发用父 Worker 识别的目标。L3 组提交让 <code>members=targets</code> 和 <code>workers=targets</code> 共用同一份顺序。不要用子进程的局部编号反推父级目标。</p>
+  </fieldset>
+  <h4 id="app-allreduce">同一段 AllReduce 如何同时适配两种 L3 路径？</h4>
+  <div class="domain-flow" aria-label="保留域的运行顺序">
+    <div class="wide"><b>创建一次 · 保留域</b><span><code>worker.run(allocate)</code>　申请具名窗口并设置 <code>retain_after_run=True</code></span></div>
+    <div class="lane"><b>① 写输入，提交任务</b><span><code>worker.run(exchange)</code>　先写完所有成员的输入，再按成员顺序成组提交。返回时本轮已完成。</span></div>
+    <div class="lane"><b>② 读结果，逐项校验</b><span><code>worker.run(verify)</code>　从每个成员的 output 读取 256 个值。每个位置 i 的期望值是 100 + 2 × i。</span></div>
+    <div class="wide"><b>两次 Run 在同一个 <code>with d.request()</code> 内顺序执行</b><span>退出请求后由创建者在 <code>finally</code> 中调用 <code>d.release()</code>。</span></div>
+  </div>
+  <p><strong>为什么分两轮？</strong>　L3 的<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L287-L296">直接控制操作</a>必须排在本轮第一次任务提交之前。同步读回本身不等待前面的任务图。这里用第一次 <code>run</code> 返回证明任务结束。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L877-L888">L4 域读写</a>有独立的准入规则。</p>
+  <details class="context api-block" id="app-demo"><summary>展开已运行的 Python 示例 · 仅切换启动参数，计算和校验共用</summary>
+    <p>在该版源码根目录使用已装好 Simpler 的项目环境，准备 A2/A3 模拟运行库和 PTO-ISA。示例复用<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l3/allreduce/main.py#L71-L109">仓内编译函数</a>与<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l3/allreduce/kernels/aiv/allreduce_onephase_kernel.cpp#L61-L73">内核布局</a>。scratch 的 1024 字节数据后预留 64 字节信号空间。<a href="#app-lifetime">窗口布局约束</a>也适用于这个例子。</p>
+    <p>保存为 <code>domain_demo.py</code>，分别运行 <code>python3 domain_demo.py mailbox</code> 和 <code>python3 domain_demo.py mpi</code>。第二种需匹配的 MPICH、mpi4py 和原生 MPI 绑定。两种运行都应打印两个顺序的 PASS。</p>
+    <pre class="api-example" aria-label="Python 双成员 AllReduce" tabindex="0"><code>import struct
+import sys
+
+from simpler import Worker
+from simpler.task_interface import CommBufferSpec, DataType, TaskArgs, TensorArgType
+from examples.workers.l3.allreduce.main import build_chip_callable
+
+
+def allreduce(worker, chip, targets):
+    domains = []
+
+    def allocate(orch, _args, _cfg):
+        layout = [
+            CommBufferSpec("scratch", "float32", 256, 1088),
+            CommBufferSpec("input", "float32", 256, 1024),
+            CommBufferSpec("output", "float32", 256, 1024),
+        ]
+        domains.append(orch.allocate_domain(
+            name="sum", members=targets, window_size=4096,
+            buffers=layout, retain_after_run=True,
+        ))
+
+    def exchange(orch, _args, cfg):
+        tasks = []
+        for rank in range(len(targets)):
+            data = struct.pack("256f", *(100 * rank + i for i in range(256)))
+            orch.copy_to_domain(d, rank, data, buffer="input")
+            orch.copy_to_domain(d, rank, bytes(1088), buffer="scratch")
+            orch.copy_to_domain(d, rank, bytes([255]) * 1024, buffer="output")
+
+            buffers = d.member(rank).buffers
+            args = TaskArgs()
+            for name, mode in [
+                ("input", TensorArgType.INPUT),
+                ("output", TensorArgType.OUTPUT_EXISTING),
+                ("scratch", TensorArgType.INOUT),
+            ]:
+                args.add_tensor(buffers[name].tensor((256,), DataType.FLOAT32), mode)
+            args.add_scalar(len(targets))
+            args.add_domain_context(d, rank)
+            tasks.append(args)
+        orch.submit_next_level_group(chip, tasks, cfg, workers=targets)
+
+    def verify(orch, _args, _cfg):
+        for rank in range(len(targets)):
+            raw = orch.copy_from_domain(d, rank, 1024, buffer="output")
+            assert struct.unpack("256f", raw) == tuple(100 + 2*i for i in range(256))
+
+    worker.run(allocate)
+    d = domains[0]
+    try:
+        with d.request():
+            worker.run(exchange)
+            worker.run(verify)
+    finally:
+        d.release()
+    assert d.freed
+    print("PASS", targets)
+
+
+if __name__ == "__main__":
+    with Worker(level=3, platform="a2a3sim", device_ids=[0, 1],
+                runtime="tensormap_and_ringbuffer", comm_profile="sim",
+                num_sub_workers=0, l2_transport=sys.argv[1]) as w:
+        chip = w.register(build_chip_callable("a2a3sim"))
+        w.init()
+        for order in ([1, 0], [0, 1]):
+            allreduce(w, chip, order)</code></pre>
+  </details>
+
+  <h4 id="app-lifetime">哪些入口应保留，哪些可以收起来？</h4>
+  <dl class="roles">
+    <dt>保留明确选择</dt><dd><a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L732-L751">get_or_allocate_domain</a> 只在配置完全匹配时复用，命中后不重跑初始化。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/task_interface.py#L1350-L1363">request()</a> 让调用者在回调外独占保留域，覆盖多个 Run。它与等待一轮完成的 <code>RunHandle</code> 含义不同。释放后用<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/task_interface.py#L1452-L1468">released 与 freed</a>区分停止接纳和物理释放。</dd>
+    <dt>按需开放</dt><dd>需要显式管理远端分配、导入或归还时，保留 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L7993-L8010">remote_malloc</a>、<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L8079-L8134">remote_copy_to / remote_copy_from</a>、<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L8204-L8217">remote_import</a> 等互操作入口。所有者用 <code>remote_free</code>，导入方用 <code>remote_release_import</code>。已有 Buffer 能随任务传递时无需再手工导出。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/task_interface.py#L1380-L1401">device_context</a> 的工作区检查留给专用内核。普通任务用域绑定，避免在编排里传裸地址。</dd>
+    <dt>收敛同义入口</dt><dd>建域统一写 <code>members=</code>。<code>workers=</code> 在建域时是 L3 旧写法，在<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L441-L457">成组提交</a>时仍用于指定任务目标。建议样例统一到 <code>allocate_domain</code>、<code>copy_to_domain</code>、<code>copy_from_domain</code> 和创建者释放。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L807-L824">L4 创建与释放</a>、<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/orchestrator.py#L874-L875">读写别名</a>及<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/task_interface.py#L1622-L1628">句柄别名</a>无需成为第二套用户概念。</dd>
+    <dt>单独保留语义</dt><dd><code>get_global_domain(id)</code> 返回<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L14013-L14017">节点本地视图</a>。<code>get_domain(ref)</code> 解析带创建者和代次的引用，返回统一句柄。二者的返回类型、查找条件和使用限制不同。需要节点视图的代码必须先核实所用字段，不能批量改名。</dd>
+    <dt>封装物理布局</dt><dd><a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/task_interface.py#L1151-L1168">CommBufferSpec</a> 的 <code>count</code> 表示逻辑元素数，<code>nbytes</code> 由调用者按 64 字节补齐，<code>window_size</code> 也有对齐要求。建议普通布局可推导对齐量，额外信号区、固定偏移和容量预算继续允许显式指定。</dd>
+  </dl>
+  <div class="brief"><strong>最值得补齐的是跨 L3 的引用传递。</strong> <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l4/vector_add_mpi_direct_l3/test_vector_add_mpi_direct_l3.py#L157-L165">L4 样例</a>把域的创建者、编号、代次和内核摘要拆成多项整数，<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l4/vector_add_mpi_direct_l3/test_vector_add_mpi_direct_l3.py#L87-L105">L3 接收端</a>按位置重组。建议任务参数能直接携带已有的 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/comm_domain.py#L36-L48">CommDomainRef</a> 和已注册内核的引用。框架负责登记本轮使用、编码、目标校验和失效检查。应用保留目标与依赖选择。<code>add_domain_context</code> 解决的是<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L15188-L15216">L3 向 L2 绑定执行上下文</a>，用途不同。</div>
+  <details class="context api-block" id="app-remote-buffer"><summary>反例 · L3 能直接使用 remote_malloc 吗？</summary>
+    <p><a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/docs/user/reference/python-api.md#L52-L55">主线 Python 参考页</a>把远端内存接口限制为 L4 及以上。源码的<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L7871-L7885">准入检查</a>还接受 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L6918-L6919">L3 直接管理的 MPI 芯片子进程</a>。此例只验证显式远端分配，普通应用仍可用任务参数传 Tensor。</p>
+    <p>同一个 L3 使用两个模拟 L2。Direct MPI 下对两个子进程分别申请 64 字节，在偏移 56 写入 8 字节，原样读回 1732 与 1731。偏移改为 57，<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L8079-L8103">越界检查</a>拒绝写入。两份所有者句柄均通过 <a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L8019-L8026">remote_free</a> 释放。换为 mailbox 时，两个本机目标在申请阶段均被拒。建议参考页按执行路径说明适用条件，避免仅按层级判断。</p>
+  </details>
+  <p><strong>第二个问题是单轮程序能否沿用短写法。</strong> 建议一次 Run 内使用完的域由框架管理到任务结束，遇到失败也要完成清理。跨 Run 复用和独占范围交给应用选择。今天要跨两种 L3 路径，使用上面的保留域写法。创建、访问和退出条件尚未统一。</p>
+  <details class="context api-block" id="app-evidence"><summary>核验证据 · 哪些跑过，哪些是设计建议？</summary>
+    <p>2026-12-17 · main <code>bba607829</code> · 本机 CPU、A2/A3 模拟运行库和 MPICH 4.1.3。未覆盖双机、实卡和 A5 链路。与 §5.6 的用例有交集，按场景单列。</p>
+    <p><strong>L3 对照</strong>　同一环境、同样两个 L2。临时域写入再读回三个字节，mailbox 成功，Direct MPI 拒绝未保留的域。上方保留域示例在两条路径各通过两种成员顺序，逐一校验两端输出及 <code>freed</code>。MPI 的 L3 和两个 L2 均报告清理成功。<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L7265-L7269">节点与局部编号</a>和<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/python/simpler/worker.py#L12176-L12197">父级 Worker 顺序</a>分别解释实测的两套编号。</p>
+    <p><strong>主线 Direct MPI 场景</strong>　<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l3/multi_chip_dispatch/test_multi_chip_dispatch.py#L134-L140">Host Buffer 复用</a>、<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l3/multi_chip_dispatch/test_multi_chip_dispatch.py#L312-L377">两个默认 Worker</a>、<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l3/multi_chip_dispatch/test_multi_chip_dispatch.py#L379-L398">芯片任务派发</a>、<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l4/vector_add_mpi_direct_l3/test_vector_add_mpi_direct_l3.py#L274-L300">L4 声明式启动</a>和<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l4/vector_add_mpi_direct_l3/test_vector_add_mpi_direct_l3.py#L247-L271">跨 L3 域</a>共五项通过。跨 L3 场景另做一次临时对照，应用代码只把建域与两种域读写换成统一入口，同样通过<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l4/vector_add_mpi_direct_l3/test_vector_add_mpi_direct_l3.py#L210-L244">回滚和读回</a>及<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/examples/workers/l4/vector_add_mpi_direct_l3/test_vector_add_mpi_direct_l3.py#L303-L318">清理检查</a>。样例里每个子节点只有一颗模拟芯片。</p>
+    <p><strong>单元测试</strong>　13 个模块共 677 项通过，2 项按<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/tests/ut/py/test_comm_domain.py#L927-L935">普通拷贝只适用于 L3 的测试条件</a>跳过。独立重跑<a href="https://github.com/hw-native-sys/simpler/blob/bba6078293474ea1ccfc3258b3eafa79912010f0/tests/ut/py/test_worker/test_release_buffer.py#L434-L538">L2 身份跟踪测试组</a>，7 项通过但解释器退出时 nanobind 报告 30 个实例仍存活。相邻的在途释放测试组通过且未出现同一告警。该现象限于本次测试观察，不能据此判定实卡资源泄漏。</p>
+  </details>
+  <p class="refs"><a href="#caller-interfaces">§5.6 内核与 Runtime 的责任</a>　<a href="managing-complexity.zh.html#app-review">应用接口评审</a>　<a href="review/issue-map-2716.zh.html#app-owners">按任务查验收分工</a></p>
 </section>
 
 <section class="chapter outline" id="ch5">

@@ -233,7 +233,7 @@ a{color:inherit}
 <p class="lead">每多一种通信后端，应用、Worker 和调度器要多学几条规则？<br class="wide">理想情况下，只有平台适配器需要理解新后端。调用者沿用原有接口和判断规则。</p>
 <div class="meta">设计建议 <span>·</span> 部署与通信案例 <a href="https://github.com/hw-native-sys/simpler/tree/1eb879dd717595d685f0b8549407055feefdfa46">main 1eb879dd7</a> <span>·</span> 2026-12-13</div>
 <div class="meta"><a href="#copy-review">Copy 评审</a> <span>·</span> <a href="https://github.com/hw-native-sys/simpler/tree/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e">main 96a7e26f4</a> <span>·</span> 2026-12-15</div>
-<div class="meta"><a href="#caller-review">调用者接口</a> <span>·</span> <a href="https://github.com/hw-native-sys/simpler/tree/bba6078293474ea1ccfc3258b3eafa79912010f0">main bba607829</a> <span>·</span> 2026-12-17</div>
+<div class="meta"><a href="#app-review">应用接口</a> <span>·</span> <a href="#caller-review">调用者接口</a> <span>·</span> <a href="https://github.com/hw-native-sys/simpler/tree/bba6078293474ea1ccfc3258b3eafa79912010f0">main bba607829</a> <span>·</span> 2026-12-17</div>
 </header>
 
 <section id="impact">
@@ -389,6 +389,14 @@ a{color:inherit}
 <div><b>完成能证明什么？</b><span>控制引擎的完成信号。源仍在读取时禁止复用，目标尚不可见时阻止后继消费，最后一次访问结束前保持相关注册有效。放行后验证数据和边界。另在发出后注入登记失败，按<a href="#contract">第 02 节</a>核查排空和重试，防止换后端重复写入。</span></div>
 </div>
 <p class="note"><b>待拍板</b>公共 Copy 的入口与异步返回形式仍需确定。评审依据见<a href="communication-architecture.zh.html#copy-contract">拷贝语义与访问条件</a>和<a href="communication-architecture.zh.html#deployment-matrix">部署验收矩阵</a>。</p>
+<h3 id="app-review">换部署时，应用要改几处？</h3>
+<p>用<a href="communication-architecture.zh.html#app-demo">双成员 AllReduce</a> 做对照。保持内核、任务参数和输出校验相同，切换 L3 启动方式并调换成员顺序。普通应用应能复用编排逻辑。评审时分别看下面三件事。</p>
+<div class="rulelist">
+<div><b>一张成员表能否决定派发？</b><span>把 <code>targets</code> 同时用于建域和组提交。按 rank 选 Buffer 与执行上下文，按目标 Worker 派发。让两个进程的局部芯片编号都为 0，验证结果仍来自指定成员。</span></div>
+<div><b>一次运行需要用户知道多少清理规则？</b><span>主线的临时域只在本次两种 L3 路径中的 mailbox 通过。保留域与请求范围可以覆盖两者。若建议缩短写法，就验证成功、任务失败和中途退出都不会使域提前释放。</span></div>
+<div><b>应用是否在自行编码框架引用？</b><span>检查 L4 回调中的标量位置与字节序。建议由框架传递已有域引用和已注册内核的身份。用过期代次、错误节点、同名重建和仅转发引用的在途任务检验，确保既不串域也不提前回收。</span></div>
+</div>
+<p class="note"><b>实测范围</b>上述运行限制和两种成功路径来自 <a href="communication-architecture.zh.html#app-evidence">main bba607829 的本机模拟对照</a>。跨节点引用的直接传递是接口建议。</p>
 <h3 id="caller-review">同一项能力换后端，谁需要改代码？</h3>
 <p>先写出执行这项任务必需的选择。若用户得到的效果、资源预算、完成条件和失败处理都相同，替换实现应当只改 Platform 的适配代码。专用内核需要匹配新指令时，改动可以到达内核和它的资源声明。逐层核对<a href="communication-architecture.zh.html#caller-interfaces">跨卡读取示例</a>。</p>
 <div class="rulelist">
