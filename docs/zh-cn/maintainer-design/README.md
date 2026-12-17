@@ -1,5 +1,7 @@
 # simpler 核心设计快照
 
+[Worker 怎样传递域、数据视图和内核](communication-architecture.zh.html#worker-references) 说明同一段应用编排可以复用到哪一步。先看[两种 Direct MPI 启动入口的注销差异](communication-architecture.zh.html#registration-check)、[评审问题](managing-complexity.zh.html#reference-review)与[建议分工](review/issue-map-2716.zh.html#reference-owners)。2026-12-17 本机实测 main `c075f479e7eac97ec75863be3175e845894f5279`，141 项单元测试和 6 个主线模拟场景通过，额外对照复现了注销问题。源码比对至 `8ebcd017f66f72464f49c907b44681568847d5c7`。
+
 [应用开发者怎样写通信程序](communication-architecture.zh.html#application-api) 对照 L3 两种执行路径与 L4 跨 L3 用法，附[可运行的双成员 AllReduce](communication-architecture.zh.html#app-demo)、[评审问题](managing-complexity.zh.html#app-review)和[验收归属](review/issue-map-2716.zh.html#app-owners)。2026-12-17 核对 main `bba6078293474ea1ccfc3258b3eafa79912010f0`。本机验证覆盖 5 个 Direct MPI 模拟场景，单元测试 677 项通过、2 项跳过。范围与退出告警见[核验证据](communication-architecture.zh.html#app-evidence)。
 
 [一次跨卡读取的三层接口](communication-architecture.zh.html#caller-interfaces) 从应用和设备内核出发，说明 Runtime 与 Platform 如何分工。另见 [PR 评审问题](managing-complexity.zh.html#caller-review)和[验收分工](review/issue-map-2716.zh.html#interface-owners)。2026-12-17 对照 main `bba6078293474ea1ccfc3258b3eafa79912010f0` 运行定向测试，143 个 Python 和 390 个 C++ 用例通过。附双成员模拟和 CPU 队列对照，本次未做实卡或双机验收。
@@ -41,7 +43,7 @@
 
 - 通信架构前三章以 `d805d5a6`、第 4.1 至 4.4 节以 `96a7e26f4`、第 4.5 至 4.7 节和第 5.4 节回环以 `eba871485`、第 5.1 节以 `28df3a087` 为基线。复杂度文章原案例保留 `1eb879dd7`。各节单列的测试版本和候选版本仍按原记录。
 - 归属页使用 2026-12-16 北京时间 14:56 的树和开放项观察，共 212 个去重 Issue，归类证据为 `eba871485`。三个能力方向是本地讨论建议，GitHub 仍按四个方向跟踪。内部任务索引和进展记录仅在本地维护。
-- 2026-12-17 的 16 项本地检查中有 11 项通过，改前、改后通过的项目相同。文档可达性、归属及开放项登记有既有缺口。末次查询的 303 项开放 Issue 与面向 main 的 PR 中有 192 项未登记。GitHub 状态与合入范围检查缺少本地缓存，无法判定。
+- 2026-12-17 的 16 项本地检查中有 11 项通过，改前、改后通过的项目相同。文档可达性、归属及开放项登记有既有缺口。末次查询的 303 项开放 Issue 与面向 main 的 PR 中有 187 项未登记。GitHub 状态与合入范围检查缺少本地缓存，无法判定。
 - 2026-11-14 历史路线图中的 #2716 原生树 43 节点 / 42 条归属边；当前保留 44 个相关 Issue、13 个交接节点 / 11 条关系及 7 条历史资源迁移合同关系。
 - 各项状态和硬件结论保留各自的观察日期。父子归属与执行先后分别记录。
 - 2026-11-14 快照的 16 项文档守卫通过；桌面 1500 与窄屏 390 的五个视图及交互通过。模型节点回流、模型下一步回流、遗漏四方向的三项负对照均被拒绝。

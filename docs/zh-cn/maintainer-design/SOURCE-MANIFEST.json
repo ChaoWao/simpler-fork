@@ -1,6 +1,6 @@
 {
   "published": "2026-12-17",
-  "branch_base": "688b2f02e46a8f3ed693f5911347205df546a414",
+  "branch_base": "bd4152f65685af4857bbf373ad8c4d36685c2261",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "track2716_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
@@ -206,8 +206,8 @@
     },
     {
       "path": "communication-architecture.zh.html",
-      "source_sha256": "c3e6186585b432c23443f8477d31592caf9d458547b9520fe5b59f0389de93f1",
-      "published_sha256": "9410c408cb0d12832f3e6e745ea108860251fcb32c9acfe0b14a31f4b169502a",
+      "source_sha256": "777adfdaea7017ee86247f9d2931383b5e47389ff692201034e658a6f55ad447",
+      "published_sha256": "3db21f6eca82da5cb359674f4de99b6d6e825b803cd9a3dfbe1509de9a39fdd0",
       "source_baseline": "d805d5a6721b32ab4cec6be075fd8fa567415fd1",
       "observed_on": "2026-12-09",
       "hardware_retested": false,
@@ -224,7 +224,7 @@
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
       "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "hardware_scope": "应用接口验证采用本机 CPU、A2/A3 模拟运行库与 MPICH 回环。实卡与双机证据保留各自的版本和日期。",
+      "hardware_scope": "Worker 引用实测采用本机 CPU、A2/A3 模拟运行库与 MPICH 回环。实卡与双机证据保留各自的版本和日期。",
       "section_4_5_4_6_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
       "verification": {
         "test_date": "2026-12-16",
@@ -281,6 +281,23 @@
           "cross_l3": "L4 跨两个 L3 的主线场景与统一建域和读写名称的对照都通过。",
           "memory": "L3 直接管理 MPI 芯片子进程可用远端所有者句柄读写，mailbox 对照被拒绝。",
           "exit_warning": "单独运行 TestL2TouchedIdentityTracking，7 项通过，退出时报告 30 个 nanobind 实例仍存活。"
+        },
+        "worker_references": {
+          "baseline": "c075f479e7eac97ec75863be3175e845894f5279",
+          "compared_through": "8ebcd017f66f72464f49c907b44681568847d5c7",
+          "date": "2026-12-17",
+          "python_passed": 141,
+          "main_simulator_scenes": 6,
+          "domain": "同域纯标量对照。只有所有者显式取域的一组登记了本轮使用，先等子任务结束，再解除两端映射并释放。",
+          "callable": "先完成注册再绑定的临时对照可少传 4 个标量。声明式 L4 最后注销后两端拒绝旧摘要，重注册成功。通过控制器接入的 L4 在同一会话内仍可执行旧内核，动态重注册失败。",
+          "candidate_worker_sources": {
+            "3405": "7e73f6395ae9d5a063c5ac8aafd5fc2bddc3376b",
+            "3657": "95ba092ff6165aeaff13a3da23c314cab815975f",
+            "3663": "31ee0fc58d6fff65da4405698cb0dcaecf4568d3",
+            "3691": "8a9724144d8cf959f61e93c83f84e573f416281e",
+            "3695": "abd83ab13f58d6c8a3cbe620ff1ec2be4df309dd",
+            "3699": "4f8612be9855e1c95264c20e0a884f401c5f7be5"
+          }
         }
       },
       "section_4_7_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
@@ -289,12 +306,14 @@
       "deployment_scope_baseline": "89868b03aac28c692656c52987a324ecc180ae54",
       "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。",
       "caller_interface_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0",
-      "application_api_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0"
+      "application_api_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0",
+      "worker_references_baseline": "c075f479e7eac97ec75863be3175e845894f5279",
+      "worker_references_compared_through": "8ebcd017f66f72464f49c907b44681568847d5c7"
     },
     {
       "path": "managing-complexity.zh.html",
-      "source_sha256": "c5eb03bfc6a7d5771329a1126910051c7cd1e09aa699ca31254c9158cf60b2f8",
-      "published_sha256": "c5eb03bfc6a7d5771329a1126910051c7cd1e09aa699ca31254c9158cf60b2f8",
+      "source_sha256": "d7764c390ab77e619f0a71d8bbd44a6280f16b10eb2167c00a4359319093899e",
+      "published_sha256": "d7764c390ab77e619f0a71d8bbd44a6280f16b10eb2167c00a4359319093899e",
       "source_baseline": "1eb879dd717595d685f0b8549407055feefdfa46",
       "observed_on": "2026-12-13",
       "hardware_retested": false,
@@ -309,12 +328,14 @@
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
       "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "hardware_scope": "应用接口验证采用本机 CPU、A2/A3 模拟运行库与 MPICH 回环。实卡与双机证据保留各自的版本和日期。",
+      "hardware_scope": "Worker 引用实测采用本机 CPU、A2/A3 模拟运行库与 MPICH 回环。实卡与双机证据保留各自的版本和日期。",
       "platform_dependency_baseline": "5d9d3448276f4bca1605bfb085e94abfc01fdf24",
       "deployment_scope_baseline": "89868b03aac28c692656c52987a324ecc180ae54",
       "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。",
       "caller_interface_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0",
-      "application_api_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0"
+      "application_api_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0",
+      "worker_references_baseline": "c075f479e7eac97ec75863be3175e845894f5279",
+      "worker_references_compared_through": "8ebcd017f66f72464f49c907b44681568847d5c7"
     },
     {
       "path": "review/issue-map-2716.zh.html",
@@ -323,8 +344,8 @@
       "tree_observed_at": "2026-12-16T14:56:00+08:00",
       "open_issue_observed_at": "2026-12-16T14:56:00+08:00",
       "export_scope": "保留 GitHub 归属及讨论建议。内部任务索引仅限本地。",
-      "source_sha256": "ef6ca1be74edbf0ef34d7a7127645a59311ecdab8cf34811a4cac57d80938db8",
-      "published_sha256": "21aace306a166ed276d8c55ffaf465b5bf44eb2797208c3c4c970e95274bb472",
+      "source_sha256": "0532bbcedf9803c9977ead577503e1f9f6cad359ba7bd35019b554bc913d9fe9",
+      "published_sha256": "84044f664d77e3b51b861acd2c5fd2ccd3c922ee914931b9e8fad78762b43e85",
       "revision_date": "2026-12-17",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "hardware_retested": false,
@@ -336,7 +357,7 @@
       "communication_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "pto_isa_pin": "b226bae3f4908b808f460882563df14c4d11b01f",
       "public_api_baseline": "eba871485dc4ef71f3d55b351a04e6c35461142b",
-      "hardware_scope": "应用接口验证采用本机 CPU、A2/A3 模拟运行库与 MPICH 回环。实卡与双机证据保留各自的版本和日期。",
+      "hardware_scope": "Worker 引用实测采用本机 CPU、A2/A3 模拟运行库与 MPICH 回环。实卡与双机证据保留各自的版本和日期。",
       "tree_total": 80,
       "tree_open": 42,
       "open_issues": 174,
@@ -345,7 +366,9 @@
       "deployment_scope_baseline": "89868b03aac28c692656c52987a324ecc180ae54",
       "deployment_scope": "持卡节点配套提供计算和通信。独立 CPU 集群为未来设想。",
       "caller_interface_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0",
-      "application_api_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0"
+      "application_api_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0",
+      "worker_references_baseline": "c075f479e7eac97ec75863be3175e845894f5279",
+      "worker_references_compared_through": "8ebcd017f66f72464f49c907b44681568847d5c7"
     }
   ],
   "omitted_local_references": [
@@ -430,16 +453,16 @@
       "open-coverage",
       "single-owner"
     ],
-    "comparison": "16 项中 11 项通过。编辑前后五项未通过的结果及查询缺口相同。",
+    "comparison": "16 项中 11 项通过。编辑前后未通过的项目相同。核对 6 个相关 PR，补登记其中 5 个。开放清单亦有变动。",
     "prior_open_inventory": {
-      "queried": 302,
-      "registered": 110,
-      "missing": 192
+      "queried": 304,
+      "registered": 111,
+      "missing": 193
     },
     "open_inventory": {
       "queried": 303,
-      "registered": 111,
-      "missing": 192
+      "registered": 116,
+      "missing": 187
     }
   },
   "pr_2893_review_head": "4f04c79446882dde96bb5b173bb7d584ef230afa",

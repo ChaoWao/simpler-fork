@@ -233,6 +233,7 @@ a{color:inherit}
 <p class="lead">每多一种通信后端，应用、Worker 和调度器要多学几条规则？<br class="wide">理想情况下，只有平台适配器需要理解新后端。调用者沿用原有接口和判断规则。</p>
 <div class="meta">设计建议 <span>·</span> 部署与通信案例 <a href="https://github.com/hw-native-sys/simpler/tree/1eb879dd717595d685f0b8549407055feefdfa46">main 1eb879dd7</a> <span>·</span> 2026-12-13</div>
 <div class="meta"><a href="#copy-review">Copy 评审</a> <span>·</span> <a href="https://github.com/hw-native-sys/simpler/tree/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e">main 96a7e26f4</a> <span>·</span> 2026-12-15</div>
+<div class="meta"><a href="#reference-review">跨层引用与注销</a> <span>·</span> <a href="communication-architecture.zh.html#registration-check">main c075f479e 两种 L4 启动入口对照</a> <span>·</span> 2026-12-17</div>
 <div class="meta"><a href="#app-review">应用接口</a> <span>·</span> <a href="#caller-review">调用者接口</a> <span>·</span> <a href="https://github.com/hw-native-sys/simpler/tree/bba6078293474ea1ccfc3258b3eafa79912010f0">main bba607829</a> <span>·</span> 2026-12-17</div>
 </header>
 
@@ -397,6 +398,14 @@ a{color:inherit}
 <div><b>应用是否在自行编码框架引用？</b><span>检查 L4 回调中的标量位置与字节序。建议由框架传递已有域引用和已注册内核的身份。用过期代次、错误节点、同名重建和仅转发引用的在途任务检验，确保既不串域也不提前回收。</span></div>
 </div>
 <p class="note"><b>实测范围</b>上述运行限制和两种成功路径来自 <a href="communication-architecture.zh.html#app-evidence">main bba607829 的本机模拟对照</a>。跨节点引用的直接传递是接口建议。</p>
+<h3 id="reference-review">同一套任务换个启动入口，引用何时失效？</h3>
+<p>用同一个 L4 → 两个 L3 → 各一个 L2 的任务做对照。先检查应用能否保持相同的编排，再检查最后一个使用者退出时的行为。<a href="communication-architecture.zh.html#registration-check">两种 Direct MPI 入口都能算对，注销后却只有一种拒绝旧摘要。</a></p>
+<div class="rulelist">
+<div><b>应用要手工拆解谁的身份？</b><span>数据视图走 Tensor。确实要访问成员窗口时才传域引用。区分这次要调的编排函数和交给它调用的内核。固定依赖在目标注册后绑定。动态依赖由框架查找接收端句柄。应用不用知道摘要的字节序和标量位置。</span></div>
+<div><b>哪一层保证任务结束前资源仍在？</b><span>清掉测试里的预先拷贝，只传引用。让接收端确认借用，检查拥有者是否登记，再请求释放。用完成事件证明先等子任务结束，再解除映射、释放。错误成员与旧代次要拒绝。仅靠接收端查找成功无法作证。</span></div>
+<div><b>注册、撤销和重试是否到达同一组节点？</b><span>分别从声明式部署和控制器启动。两次注册后注销一个，另一个仍可用。等任务结束后注销最后一个，两端都应拒绝旧引用。再注册同一函数，新句柄应能运行。另测一端清理失败时能否阻止继续派发。父端记录消失不足以证明远端已清理。</span></div>
+</div>
+<p class="note"><b>验收范围</b>本次<a href="communication-architecture.zh.html#reference-evidence">实测</a>覆盖唯一句柄注销和重新注册。双句柄、故障注入与跨层参数草案的全路径验收仍需补齐。<a href="review/issue-map-2716.zh.html#reference-owners">查看分工</a>。</p>
 <h3 id="caller-review">同一项能力换后端，谁需要改代码？</h3>
 <p>先写出执行这项任务必需的选择。若用户得到的效果、资源预算、完成条件和失败处理都相同，替换实现应当只改 Platform 的适配代码。专用内核需要匹配新指令时，改动可以到达内核和它的资源声明。逐层核对<a href="communication-architecture.zh.html#caller-interfaces">跨卡读取示例</a>。</p>
 <div class="rulelist">
