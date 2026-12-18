@@ -1,6 +1,6 @@
 {
-  "published": "2026-12-17",
-  "branch_base": "bd4152f65685af4857bbf373ad8c4d36685c2261",
+  "published": "2026-12-18",
+  "branch_base": "3e0e9f2e17ffc9fdba1023d0f26d4ceda4e09092",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
   "track2716_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
@@ -90,8 +90,8 @@
     },
     {
       "path": "roadmap.html",
-      "source_sha256": "5ee2c22ae54d778efca06877c1e5c986bffd8cc06364ad669f5a3e0ff2dec065",
-      "published_sha256": "00908bd274a378f37f97277866156e2e59d3a0933305830ebb3c0c9ada6304c5"
+      "source_sha256": "00a242e9b0dfda7a7b1d5f51b2dea798742b618602457f1a7a8e926b570742b7",
+      "published_sha256": "aa6469112aee504b6f3614d380eba80562fed3fe5a13b7685cd360dddff58bbb"
     },
     {
       "path": "track-boundaries.md",
@@ -100,8 +100,8 @@
     },
     {
       "path": "work-items.md",
-      "source_sha256": "21e931a0e176554c1d0567a84ac64fa82205878fadf39616df3a4f4d41110a2e",
-      "published_sha256": "6a5d963ef911d8669d9ab2f989d0711ee4a7fe952f3e610a9b30226009765e3a"
+      "source_sha256": "be6b195cbdf04ba03352edb33e09b8070f6947b93fc550f1a88d892be31d34a0",
+      "published_sha256": "81662bd97708781602257828861c212c896d31f2be4b80f7b3ba1e48154519a2"
     },
     {
       "path": "worker-memory-model.md",
@@ -170,13 +170,13 @@
     },
     {
       "path": "review/track-2716.md",
-      "source_sha256": "c43674a0afa7884670f16d584f68505eaa8a133b7acc28b985c7a5d35af3445c",
-      "published_sha256": "d7ee0398963aa372e4fe559283d433b0c7d85c871630c719d5eb97e6bca2abd8"
+      "source_sha256": "23481801db84a22e04e1f26bb81cada8d6d9ef9d5b28b819512170900c35dc32",
+      "published_sha256": "eebaeff8c42abc48ad8c54502e5131b930b3a25b2e1350c86057fbd1697cd68c"
     },
     {
       "path": "goal-sources.json",
-      "source_sha256": "2462ffc9b3c41616f99276a00cc18461fe95b6c8349fdc750817b31541c0b2b4",
-      "published_sha256": "417a235178422e813b37178879f99f39aaa5acf311a1dfb9b892d28a2ce222fb",
+      "source_sha256": "bc2f8fd3769fcdafe9492f181de032265f2d383fd278ca86c38c4e200405913d",
+      "published_sha256": "7fd092257c7400a4d8268784382205a023a836289db09a16d6492d9ec62e06af",
       "export_scope": "Snapshot of published design references and ownership. Local research notes remain outside the export."
     },
     {
@@ -438,31 +438,25 @@
   "qwen_handoff_observed_on": "2026-11-05",
   "ds_handoff_observed_on": "2026-11-05",
   "ex_handoff_observed_on": "2026-11-05",
-  "dependency_graph_observed_at": "2026-11-13T12:19:00.592939+00:00",
+  "dependency_graph_observed_at": "2026-12-18T18:10:53+08:00",
   "pr_2714_review_head": "d9ee29e55a904931a62b9b41a81690ffa57dba8b",
   "pr_2714_review_date": "2026-11-10",
-  "roadmap_main": "3bcaf8d4ff86fa9d47a192d31c7fd7cb9221bc47",
+  "roadmap_main": "b7c4a3c9fb6c73cda7ef470198b24c1f8994fb8e",
   "doc_checks": {
-    "passed": 11,
+    "passed": 16,
     "total": 16,
-    "observed_on": "2026-12-17",
-    "pre_existing_failures": [
-      "doc-reachability",
-      "gh-state",
-      "merged-coverage",
-      "open-coverage",
-      "single-owner"
-    ],
-    "comparison": "16 项中 11 项通过。编辑前后未通过的项目相同。核对 6 个相关 PR，补登记其中 5 个。开放清单亦有变动。",
-    "prior_open_inventory": {
-      "queried": 304,
-      "registered": 111,
-      "missing": 193
-    },
+    "observed_on": "2026-12-18",
+    "pre_existing_failures": [],
+    "comparison": "16 项守卫通过。开放与合入登记按类型及完整编号检查。",
     "open_inventory": {
-      "queried": 303,
-      "registered": 116,
-      "missing": 187
+      "queried": 310,
+      "registered": 310,
+      "missing": 0
+    },
+    "merged_inventory": {
+      "queried": 706,
+      "registered": 706,
+      "missing": 0
     }
   },
   "pr_2893_review_head": "4f04c79446882dde96bb5b173bb7d584ef230afa",

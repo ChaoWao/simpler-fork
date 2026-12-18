@@ -1,5 +1,7 @@
 # simpler 核心设计快照
 
+[通信路线图与 DAG](roadmap.html) · 2026-12-18。按三类能力和三个场景阅读进展。优先复审 [#3739](https://github.com/hw-native-sys/simpler/pull/3739) 的句柄与注销，平行跟进 [#3085](https://github.com/hw-native-sys/simpler/issues/3085) 的故障恢复。
+
 [Worker 怎样传递域、数据视图和内核](communication-architecture.zh.html#worker-references) 说明同一段应用编排可以复用到哪一步。先看[两种 Direct MPI 启动入口的注销差异](communication-architecture.zh.html#registration-check)、[评审问题](managing-complexity.zh.html#reference-review)与[建议分工](review/issue-map-2716.zh.html#reference-owners)。2026-12-17 本机实测 main `c075f479e7eac97ec75863be3175e845894f5279`，141 项单元测试和 6 个主线模拟场景通过，额外对照复现了注销问题。源码比对至 `8ebcd017f66f72464f49c907b44681568847d5c7`。
 
 [应用开发者怎样写通信程序](communication-architecture.zh.html#application-api) 对照 L3 两种执行路径与 L4 跨 L3 用法，附[可运行的双成员 AllReduce](communication-architecture.zh.html#app-demo)、[评审问题](managing-complexity.zh.html#app-review)和[验收归属](review/issue-map-2716.zh.html#app-owners)。2026-12-17 核对 main `bba6078293474ea1ccfc3258b3eafa79912010f0`。本机验证覆盖 5 个 Direct MPI 模拟场景，单元测试 677 项通过、2 项跳过。范围与退出告警见[核验证据](communication-architecture.zh.html#app-evidence)。
@@ -23,19 +25,20 @@
 - [通信架构与访问能力](communication-architecture.zh.html) 解释映射、建域和搬运引擎的分工。可从[拷贝接口](communication-architecture.zh.html#copy-contract)、[部署矩阵](communication-architecture.zh.html#deployment-matrix)或[异步完成](communication-architecture.zh.html#s6-2)进入。
 - [如何评审拷贝路径](managing-complexity.zh.html#copy-review) 用单卡与跨卡 SDMA 说明访问条件、依赖和失败后的资源寿命。
 - [通信规划与 Issue 归属](review/issue-map-2716.zh.html) 保留 #2716 的实际父链。可按[拷贝验收分工](review/issue-map-2716.zh.html#copy-owners)查看建议与待定事项。
-- [历史路线图与依赖图](roadmap.html) 的 GitHub 观察为 2026-11-13，核对基线为 `3bcaf8d4ff86fa9d47a192d31c7fd7cb9221bc47`。
+- [跟踪树与合同交接](roadmap.html#dag) 的主线基线为 [`b7c4a3c9f`](https://github.com/hw-native-sys/simpler/commit/b7c4a3c9fb6c73cda7ef470198b24c1f8994fb8e)。
 - [目标与验收索引](work-items.md) · [来源清单](goal-sources.json) · [覆盖口径](goal-coverage.md)。
 - [L3+ 设计原则](l3plus-design.md) · [公共用户面](worker-memory-model/user-surface.md) · [退休合同](worker-memory-model/access-retirement-contract.md)。
 - [#2714 具名复审](review/pr-2714.md)：保留 reviewed head、测试边界与合入回执。
 
-## 历史路线图中的四方向与下一步（2026-11-14）
+## 能力与场景
 
-| 方向 | 关注点与下一步 |
-| ---- | -------------- |
-| #2721 公共基础 | Buffer/Tensor/Worker、共享区间及资源寿命；收敛 #2460/#2720 及现有消费者迁移。 |
-| #2722 通信与后端 | CCU 合同对齐、HBG URMA 后续、故障复发及 PCIe Host-source；Host DDR 两条路线分别验收。 |
-| #2723 L2 常驻执行 | 同一 Run 的多轮 work/completion、背压、STOP/drain 与异常退出。 |
-| #2724 多级多机部署 | #2791 部署迁移；结果、退出与资源释放分别确认。 |
+| 能力 | 验收时要问的问题 | 跟踪方向 |
+| ---- | ---------------- | -------- |
+| 执行与部署 | 本地和远端是否按同一拓扑注册、派发、取消与退出？ | #2721、#2724 |
+| 内存资源与访问 | 能否导入目标存储，最后一次消费后谁回收？ | #2721、#2722 |
+| 链路与引擎 | 谁提交，谁搬运，谁判断完成，失败后如何复用设备？ | #2722 |
+
+单次 L2 Run 常驻查 #2723，PD 分离查 #3181 与 #3623，双机 EP 查 #3320。每项分别记录所需能力、已有证据与下一步。
 
 模型应用、跨仓性能与通用 Kernel/capture 不进入当前进展、下一步或依赖图。历史交接资料保留供追溯，不继续维护其业务进度。L3+ 必需的 L2 通信、资源和后端接入仍属四方向。
 
@@ -43,8 +46,8 @@
 
 - 通信架构前三章以 `d805d5a6`、第 4.1 至 4.4 节以 `96a7e26f4`、第 4.5 至 4.7 节和第 5.4 节回环以 `eba871485`、第 5.1 节以 `28df3a087` 为基线。复杂度文章原案例保留 `1eb879dd7`。各节单列的测试版本和候选版本仍按原记录。
 - 归属页使用 2026-12-16 北京时间 14:56 的树和开放项观察，共 212 个去重 Issue，归类证据为 `eba871485`。三个能力方向是本地讨论建议，GitHub 仍按四个方向跟踪。内部任务索引和进展记录仅在本地维护。
-- 2026-12-17 的 16 项本地检查中有 11 项通过，改前、改后通过的项目相同。文档可达性、归属及开放项登记有既有缺口。末次查询的 303 项开放 Issue 与面向 main 的 PR 中有 187 项未登记。GitHub 状态与合入范围检查缺少本地缓存，无法判定。
-- 2026-11-14 历史路线图中的 #2716 原生树 43 节点 / 42 条归属边；当前保留 44 个相关 Issue、13 个交接节点 / 11 条关系及 7 条历史资源迁移合同关系。
+- 2026-12-18 本地 16 项守卫全部通过。开放项登记 310 / 310，合入区间登记 706 / 706。本地页面检查覆盖 1440、390 和 320 像素宽度。
+- #2716 原生树 82 节点、81 条归属边，另核 19 个相关 Issue。路线图包含 13 个交接节点、11 条关系及 7 条资源迁移合同关系。2026-12-18 17:53 北京时间核对归属树，18:10 核对 main。
 - 各项状态和硬件结论保留各自的观察日期。父子归属与执行先后分别记录。
 - 2026-11-14 快照的 16 项文档守卫通过；桌面 1500 与窄屏 390 的五个视图及交互通过。模型节点回流、模型下一步回流、遗漏四方向的三项负对照均被拒绝。
 - 历史目标继续保留原归属，不恢复 RA / DS / EX 本地实施轨。全仓元数据登记只防遗漏，不扩大当前维护范围。
