@@ -90,8 +90,8 @@
     },
     {
       "path": "roadmap.html",
-      "source_sha256": "00a242e9b0dfda7a7b1d5f51b2dea798742b618602457f1a7a8e926b570742b7",
-      "published_sha256": "aa6469112aee504b6f3614d380eba80562fed3fe5a13b7685cd360dddff58bbb"
+      "source_sha256": "22d34471611c42b9b67fd031e3433a3ada47ef67208af9991ce075ad14959cdb",
+      "published_sha256": "6dd8dc240f1fdfa43daea46923100320be1fe2e37425b640d72333315f9c3b58"
     },
     {
       "path": "track-boundaries.md",
@@ -100,8 +100,8 @@
     },
     {
       "path": "work-items.md",
-      "source_sha256": "be6b195cbdf04ba03352edb33e09b8070f6947b93fc550f1a88d892be31d34a0",
-      "published_sha256": "81662bd97708781602257828861c212c896d31f2be4b80f7b3ba1e48154519a2"
+      "source_sha256": "40a4c00a8b28722bf438cf1e849eda4b4db448ce7255ceb1f6c97d5ff1a8f11d",
+      "published_sha256": "9a6a54a4d6bd127100f55befa30468174856568513e8116eb97a59c13f28f177"
     },
     {
       "path": "worker-memory-model.md",
@@ -175,8 +175,8 @@
     },
     {
       "path": "goal-sources.json",
-      "source_sha256": "1b4b8f687fe19d3fbd1f8f3c49ec7dc11d15fbc9a0b1df3e4415e2dd7e4e54f9",
-      "published_sha256": "1c4d500128d864f58ff96a7185118ae8954601c3de40a4ddfc4776fc07c1177b",
+      "source_sha256": "04e2bc5eb7be4638e1d5c4f3398c23fe272e0dfca77e07bc0e3de80981723132",
+      "published_sha256": "c78f03d054f80474d61484a65b32fbbfaf9da01756006db5f4338a4547584f94",
       "export_scope": "Snapshot of published design references and ownership. Local research notes remain outside the export."
     },
     {
@@ -206,8 +206,8 @@
     },
     {
       "path": "communication-architecture.zh.html",
-      "source_sha256": "777adfdaea7017ee86247f9d2931383b5e47389ff692201034e658a6f55ad447",
-      "published_sha256": "3db21f6eca82da5cb359674f4de99b6d6e825b803cd9a3dfbe1509de9a39fdd0",
+      "source_sha256": "1067da16c6735bb61e998244efd482c5ae45b955a527de9a7c89a3fb66de443c",
+      "published_sha256": "bc49b1ad95a9ccb999acf86ab48635dc43bbb9a8a858240f2b89100db502680f",
       "source_baseline": "d805d5a6721b32ab4cec6be075fd8fa567415fd1",
       "observed_on": "2026-12-09",
       "hardware_retested": false,
@@ -312,8 +312,8 @@
     },
     {
       "path": "managing-complexity.zh.html",
-      "source_sha256": "d7764c390ab77e619f0a71d8bbd44a6280f16b10eb2167c00a4359319093899e",
-      "published_sha256": "d7764c390ab77e619f0a71d8bbd44a6280f16b10eb2167c00a4359319093899e",
+      "source_sha256": "9cbc027c3f5587c7e58bce816799f1ce76b9f584b725f360e812135b42ce3637",
+      "published_sha256": "9cbc027c3f5587c7e58bce816799f1ce76b9f584b725f360e812135b42ce3637",
       "source_baseline": "1eb879dd717595d685f0b8549407055feefdfa46",
       "observed_on": "2026-12-13",
       "hardware_retested": false,
@@ -344,8 +344,8 @@
       "tree_observed_at": "2026-12-16T14:56:00+08:00",
       "open_issue_observed_at": "2026-12-16T14:56:00+08:00",
       "export_scope": "保留 GitHub 归属及讨论建议。内部任务索引仅限本地。",
-      "source_sha256": "0532bbcedf9803c9977ead577503e1f9f6cad359ba7bd35019b554bc913d9fe9",
-      "published_sha256": "84044f664d77e3b51b861acd2c5fd2ccd3c922ee914931b9e8fad78762b43e85",
+      "source_sha256": "0ff94646a83eb4463dbcb4ef32df214cfc94a57ed27a0a0023c5f41b36f3e7af",
+      "published_sha256": "566f769978797f55efc139c6f29bcb51dacde78edeee20bd06267275752d264d",
       "revision_date": "2026-12-17",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "hardware_retested": false,
@@ -443,27 +443,27 @@
   "qwen_handoff_observed_on": "2026-11-05",
   "ds_handoff_observed_on": "2026-11-05",
   "ex_handoff_observed_on": "2026-11-05",
-  "dependency_graph_observed_at": "2026-12-18T18:10:53+08:00",
+  "dependency_graph_observed_at": "2026-12-25T09:54:33+08:00",
   "pr_2714_review_head": "d9ee29e55a904931a62b9b41a81690ffa57dba8b",
   "pr_2714_review_date": "2026-11-10",
-  "roadmap_main": "b7c4a3c9fb6c73cda7ef470198b24c1f8994fb8e",
+  "roadmap_main": "afb44fdd4b06223bfc2fd798c8602bec2160339e",
   "doc_checks": {
-    "passed": 14,
+    "passed": 16,
     "total": 16,
     "observed_on": "2026-12-25",
-    "pre_existing_failures": [
-      "check-open-coverage.py",
-      "check-merged-coverage.py"
-    ],
-    "comparison": "开放项缺口与合入检查输出同研究前。其余守卫通过。",
     "open_inventory": {
-      "queried": 327,
-      "registered": 274,
-      "missing": 53
+      "queried": 330,
+      "registered": 330,
+      "missing": 0,
+      "issues": 200,
+      "main_prs": 130
     },
     "merged_inventory": {
-      "status": "unknown",
-      "missing_merge_metadata": "77e5a80eea356dbc0922f3faaa5bd62697e91a0b"
+      "status": "verified",
+      "base": "01bf24bfa8a997c89210258c5954c4105843d783",
+      "commits": 868,
+      "registered": 861,
+      "rebase_intermediate_commits": 7
     }
   },
   "pr_2893_review_head": "4f04c79446882dde96bb5b173bb7d584ef230afa",

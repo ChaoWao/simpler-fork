@@ -221,8 +221,9 @@ a{color:inherit}
 <a href="#review"><span>05</span><b>评审</b><i>与验证</i></a>
 </nav>
 <div class="sidefoot"><b>相关设计</b>
+<a href="#dispatch-review">父子 Worker 调度评审 ↓</a>
 <a href="communication-architecture.zh.html">通信架构与访问能力 ↗</a>
-<a href="roadmap.html">四方向路线图 ↗</a>
+<a href="roadmap.html">通信路线图 ↗</a>
 <button id="toggle" hidden>展开全部细节</button>
 </div>
 </aside>
@@ -231,9 +232,10 @@ a{color:inherit}
 <div class="eyebrow"><span>架构设计</span><i></i>Worker L3+ 与 L2 通信</div>
 <h1>Simpler 如何管理复杂度</h1>
 <p class="lead">每多一种通信后端，应用、Worker 和调度器要多学几条规则？<br class="wide">理想情况下，只有平台适配器需要理解新后端。调用者沿用原有接口和判断规则。</p>
+<div class="meta"><a href="#dispatch-review">父子 Worker 调度评审</a> <span>·</span> <a href="#reference-review">跨层引用与注销</a> <span>·</span> <a href="https://github.com/hw-native-sys/simpler/tree/afb44fdd4b06223bfc2fd798c8602bec2160339e">main afb44fdd4</a> <span>·</span> 2026-12-25</div>
 <div class="meta">设计建议 <span>·</span> 部署与通信案例 <a href="https://github.com/hw-native-sys/simpler/tree/1eb879dd717595d685f0b8549407055feefdfa46">main 1eb879dd7</a> <span>·</span> 2026-12-13</div>
 <div class="meta"><a href="#copy-review">Copy 评审</a> <span>·</span> <a href="https://github.com/hw-native-sys/simpler/tree/96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e">main 96a7e26f4</a> <span>·</span> 2026-12-15</div>
-<div class="meta"><a href="#reference-review">跨层引用与注销</a> <span>·</span> <a href="communication-architecture.zh.html#registration-check">main c075f479e 两种 L4 启动入口对照</a> <span>·</span> 2026-12-17</div>
+<div class="meta">历史实验 <span>·</span> <a href="communication-architecture.zh.html#reference-evidence">main c075f479e 两种 L4 启动入口对照</a> <span>·</span> 2026-12-17</div>
 <div class="meta"><a href="#app-review">应用接口</a> <span>·</span> <a href="#caller-review">调用者接口</a> <span>·</span> <a href="https://github.com/hw-native-sys/simpler/tree/bba6078293474ea1ccfc3258b3eafa79912010f0">main bba607829</a> <span>·</span> 2026-12-17</div>
 </header>
 
@@ -250,9 +252,9 @@ a{color:inherit}
 <div class="case" id="case1"><div class="layers"><div class="lane"><b>应用与编译器</b><span>算法、布局与协议</span><i>复用</i></div><div class="lane active"><b>Worker</b><span>部署、注册与派发</span><i>改动</i></div><div class="lane"><b>Runtime</b><span>依赖、调度与保活</span><i>复用</i></div><div class="lane"><b>资源与通信契约</b><span>访问、提交与完成</span><i>复用</i></div><div class="lane"><b>Platform</b><span>映射、建链与引擎</span><i>复用</i></div></div>
     <div class="answer"><div class="overline">场景 02 · Worker 跨机</div><h3>把部署差异留给 Worker</h3><p>改变执行位置和控制连接。框架重新判断 Buffer 能否访问，应用保留任务图和逻辑子节点编号。</p><p class="try"><b>如何验证</b>同一份任务本地和双机各跑一次。无法满足共享语义时，明确拒绝并指出缺失条件。</p></div></div>
 <div class="case" id="case2"><div class="layers"><div class="lane"><b>应用与编译器</b><span>算法、布局与协议</span><i>复用</i></div><div class="lane"><b>Worker</b><span>部署、注册与派发</span><i>复用</i></div><div class="lane active"><b>Runtime</b><span>依赖、调度与保活</span><i>改动</i></div><div class="lane"><b>资源与通信契约</b><span>访问、提交与完成</span><i>复用</i></div><div class="lane"><b>Platform</b><span>映射、建链与引擎</span><i>复用</i></div></div>
-    <div class="answer"><div class="overline">场景 03 · 切换 Runtime</div><h3>只替换任务调度实现</h3><p>流式调度和预先建图可以采用不同的等待方式。两者共享传输结果、依赖含义和存储寿命。</p><p class="try"><b>如何验证</b>在两者都支持的路径上扣住完成事件。后继都必须等待，取消后都不能误报成功。</p></div></div>
+    <div class="answer"><div class="overline">场景 03 · 切换 Runtime</div><h3>只替换任务调度实现</h3><p>流式调度和预先建图可以采用不同的等待方式。两者共享传输结果、依赖含义和存储寿命。</p><p class="try"><b>如何验证</b>在两者都支持的路径上扣住完成事件。有显式成功依赖的后继都必须等前驱成功才执行，取消后都不能误报成功。</p></div></div>
 <div class="case" id="case3"><div class="layers"><div class="lane active"><b>应用与编译器</b><span>算法、布局与协议</span><i>改动</i></div><div class="lane"><b>Worker</b><span>部署、注册与派发</span><i>复用</i></div><div class="lane"><b>Runtime</b><span>依赖、调度与保活</span><i>复用</i></div><div class="lane"><b>资源与通信契约</b><span>访问、提交与完成</span><i>复用</i></div><div class="lane"><b>Platform</b><span>映射、建链与引擎</span><i>复用</i></div></div>
-    <div class="answer"><div class="overline">场景 04 · 换队列协议</div><h3>把消息格式留给应用</h3><p>更换队列布局、批量策略或停止消息。框架继续保证区间合法、读写有序、使用期间存储有效。</p><p class="try"><b>如何验证</b>用同一组区间与信号原语驱动两种协议，核对背压、排空和最后一次访问。</p></div></div>
+    <div class="answer"><div class="overline">场景 04 · 换队列协议</div><h3>把消息格式留给应用</h3><p>更换队列布局、批量策略或停止消息。框架保证区间合法、本卡顺序、显式依赖和存储寿命。跨卡窗口复用由应用协调。</p><p class="try"><b>如何验证</b>用同一组区间与信号原语驱动两种协议，核对背压、排空和最后一次访问。</p></div></div>
 </fieldset>
 <h3>如何判断抽象值得保留</h3>
 <p><strong>同一抽象优先复用同一实现。</strong>只有硬件机制、编程模型或实测成本确实不同，才在同一接口下分开实现。如果共享变成复制，或目标可见变成仅在本地发出，用户得到的保证已经变化，接口必须让人看出来。</p>
@@ -299,11 +301,11 @@ a{color:inherit}
 <div><small>访问关系 · 谁能读写</small><b>进程 → 映射 → 存储</b><p>同一台机器上的另一个进程也需要合法接入。父子关系无法赋予直接解引用地址的能力。</p></div>
 </div>
 <h3>控制面只暴露一套 Worker 语义</h3>
-<p>应用声明拓扑、注册可调用对象、提交任务、取得结果、关闭。编译器交付可执行内容，应用和编译器都复用 Simpler 的执行入口。父子调度沿树递归，Orchestrator 声明依赖，Scheduler 决定就绪，目标 Worker 执行。</p>
-<p><strong>部署目标</strong>是让 L4 → L3 和 L3 → L2 的本机、远端控制都复用 Direct MPI。MPI 负责进程协作、命令和回执，可携带约定的小参数或数据。大块存储如何共享、经何种引擎传输，要独立判定。</p>
-<details><summary>主线怎样注册远端 callable？统一部署还需要注意什么？</summary>
+<p>应用声明 Worker 树，在根上用<a href="https://github.com/hw-native-sys/simpler/blob/afb44fdd4b06223bfc2fd798c8602bec2160339e/docs/zh-cn/design/callable-identity-registration.md#L109-L115">已注册的程序句柄提交</a>。<code>root.child("decode")</code> 返回 <a href="https://github.com/hw-native-sys/simpler/blob/afb44fdd4b06223bfc2fd798c8602bec2160339e/python/simpler/_registration_scope.py#L31-L63">WorkerRef</a>，限定注册范围并沿用根的生命周期。只跑 Decode 时，父编排用 <a href="https://github.com/hw-native-sys/simpler/blob/afb44fdd4b06223bfc2fd798c8602bec2160339e/python/simpler/orchestrator.py#L440-L459">submit_next_level</a> 指定直接子节点的逻辑 ID 或拓扑节点。调度器判断就绪，根汇总整轮结果。评审先确认<a href="#dispatch-review">哪一层需要并行</a>，无需为子节点再设独立提交入口。</p>
+<p><strong>部署目标</strong>是让 L4 → L3 和 L3 → L2 共享控制语义。本机可用 Local Mailbox 或 Direct MPI，跨机用 Direct MPI。MPI 负责进程协作、命令和回执，可携带约定的小参数或数据。大块存储如何共享、经何种引擎传输，要独立判定。</p>
+<details><summary>历史对照 · 1eb879dd7 的注册与部署入口</summary>
 <p><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/python/simpler/worker.py#L9356-L9417">Worker.register</a> 返回不透明句柄。启动前注册进入快照，启动后对合格目标发布。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/python/simpler/worker.py#L9517-L9569">Direct MPI 的 Python 注册路径</a> 校验序列化内容的摘要并在本地加载。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/user/reference/python-api.md#L303-L310">芯片侧</a> 把句柄解析成进程私有槽位。建议覆盖部分安装失败回滚、并发关闭、失效句柄及重启后的旧回执。</p>
-<p><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/python/simpler/worker.py#L6617-L6628">主线仍有多种组树方式</a>。L4 可在构造时给出 <code>deployment</code>，手工组树在 <code>init()</code> 前添加子节点。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/user/reference/python-api.md#L51-L72">自动部署</a> 有平台和 Runtime 限制，L4 Host Tensor 内联传输还规定了方向和大小。统一控制是设计目标，不能据此推定所有平台都走同一路径。</p></details>
+<p><a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/python/simpler/worker.py#L6617-L6628">该版本有多种组树方式</a>。L4 可在构造时给出 <code>deployment</code>，手工组树在 <code>init()</code> 前添加子节点。<a href="https://github.com/hw-native-sys/simpler/blob/1eb879dd717595d685f0b8549407055feefdfa46/docs/user/reference/python-api.md#L51-L72">自动部署</a> 有平台和 Runtime 限制，L4 Host Tensor 内联传输还规定了方向和大小。统一控制是设计目标，不能据此推定所有平台都走同一路径。</p></details>
 <h3>让 Buffer 说明存储，让 Tensor 说明视图</h3>
 <p><strong>Buffer</strong> 标识底层存储、位置、范围和谁拥有它。<strong>Tensor</strong> 携带 Buffer 引用及形状、步长、偏移、类型。跨进程传递这份描述，叶端在当前上下文解析成可用地址。读写方向属于本次操作，驱动要求的授权仍须落实。只有业务确实要保留旧快照，才考虑写时复制。</p>
 <div class="flow">
@@ -394,18 +396,27 @@ a{color:inherit}
 <p>用<a href="communication-architecture.zh.html#app-demo">双成员 AllReduce</a> 做对照。保持内核、任务参数和输出校验相同，切换 L3 启动方式并调换成员顺序。普通应用应能复用编排逻辑。评审时分别看下面三件事。</p>
 <div class="rulelist">
 <div><b>一张成员表能否决定派发？</b><span>把 <code>targets</code> 同时用于建域和组提交。按 rank 选 Buffer 与执行上下文，按目标 Worker 派发。让两个进程的局部芯片编号都为 0，验证结果仍来自指定成员。</span></div>
-<div><b>一次运行需要用户知道多少清理规则？</b><span>主线的临时域只在本次两种 L3 路径中的 mailbox 通过。保留域与请求范围可以覆盖两者。若建议缩短写法，就验证成功、任务失败和中途退出都不会使域提前释放。</span></div>
-<div><b>应用是否在自行编码框架引用？</b><span>检查 L4 回调中的标量位置与字节序。建议由框架传递已有域引用和已注册内核的身份。用过期代次、错误节点、同名重建和仅转发引用的在途任务检验，确保既不串域也不提前回收。</span></div>
+<div><b>一次运行需要用户知道多少清理规则？</b><span>在 bba607829 的两条 L3 路径中，临时域仅在 mailbox 通过。保留域与请求范围可以覆盖两者。若建议缩短写法，就验证成功、任务失败和中途退出都不会使域提前释放。</span></div>
+<div><b>应用是否在自行编码框架引用？</b><span>传程序用 <code>TaskArgs.add_handle</code>。跨层传域仍需核对创建者、编号和代次。用旧代次、错误节点、同名重建和仅转发引用的在途任务检验，确保既不串域也不提前回收。</span></div>
 </div>
-<p class="note"><b>实测范围</b>上述运行限制和两种成功路径来自 <a href="communication-architecture.zh.html#app-evidence">main bba607829 的本机模拟对照</a>。跨节点引用的直接传递是接口建议。</p>
+<p class="note"><b>实测范围</b>上述运行限制和两种成功路径来自 <a href="communication-architecture.zh.html#app-evidence">main bba607829 的本机模拟对照</a>。<a href="communication-architecture.zh.html#worker-references">域句柄直接传参</a>仍是建议。</p>
 <h3 id="reference-review">同一套任务换个启动入口，引用何时失效？</h3>
-<p>用同一个 L4 → 两个 L3 → 各一个 L2 的任务做对照。先检查应用能否保持相同的编排，再检查最后一个使用者退出时的行为。<a href="communication-architecture.zh.html#registration-check">两种 Direct MPI 入口都能算对，注销后却只有一种拒绝旧摘要。</a></p>
+<p><a href="https://github.com/hw-native-sys/simpler/issues/3701">#3701</a> 已关闭。<a href="communication-architecture.zh.html#registration-check">#3809 与 #3841 的主线回归</a>检查最后一次注销与父子分别注册。对仍在审的 <a href="https://github.com/hw-native-sys/simpler/pull/3739">#3739</a>，按 <a href="https://github.com/hw-native-sys/simpler/blob/8b0edef8cd48438377ae57cb424a532c164b0543/python/simpler/worker.py#L9781-L9809">8b0edef8c 的注销路径</a>复核以下行为，历史实验只用于构造反例。</p>
 <div class="rulelist">
-<div><b>应用要手工拆解谁的身份？</b><span>数据视图走 Tensor。确实要访问成员窗口时才传域引用。区分这次要调的编排函数和交给它调用的内核。固定依赖在目标注册后绑定。动态依赖由框架查找接收端句柄。应用不用知道摘要的字节序和标量位置。</span></div>
+<div><b>引用能在哪一层使用？</b><span>Tensor 只传数据视图。<a href="https://github.com/hw-native-sys/simpler/blob/afb44fdd4b06223bfc2fd798c8602bec2160339e/docs/zh-cn/design/callable-identity-registration.md#L117-L121">程序句柄借用</a>限于原授权与本次目标子树的交集。让其他子树尝试使用、让接收者尝试注销、让过期借用再次进入任务，都应被拒绝。</span></div>
 <div><b>哪一层保证任务结束前资源仍在？</b><span>清掉测试里的预先拷贝，只传引用。让接收端确认借用，检查拥有者是否登记，再请求释放。用完成事件证明先等子任务结束，再解除映射、释放。错误成员与旧代次要拒绝。仅靠接收端查找成功无法作证。</span></div>
-<div><b>注册、撤销和重试是否到达同一组节点？</b><span>分别从声明式部署和控制器启动。两次注册后注销一个，另一个仍可用。等任务结束后注销最后一个，两端都应拒绝旧引用。再注册同一函数，新句柄应能运行。另测一端清理失败时能否阻止继续派发。父端记录消失不足以证明远端已清理。</span></div>
+<div><b>注销的是谁的注册？</b><span>分别走声明式部署和控制器入口。父端两次注册，注销一个后另一个仍可用。等运行退役再注销最后一个，旧句柄应失效。若子节点另有同摘要注册，它仍可执行。最后撤掉该注册，再核对两端拒绝旧引用、重新注册可执行。清理结果未知时要隔离受影响的注册。</span></div>
 </div>
-<p class="note"><b>验收范围</b>本次<a href="communication-architecture.zh.html#reference-evidence">实测</a>覆盖唯一句柄注销和重新注册。双句柄、故障注入与跨层参数草案的全路径验收仍需补齐。<a href="review/issue-map-2716.zh.html#reference-owners">查看分工</a>。</p>
+<p class="note"><b>证据边界</b>主线 <a href="https://github.com/hw-native-sys/simpler/blob/afb44fdd4b06223bfc2fd798c8602bec2160339e/examples/workers/l4/vector_add_mpi_direct_l3/test_vector_add_mpi_direct_l3.py#L450-L542">两入口用例</a>包含重复注册、重注册及控制器下的子节点独立注册。清理故障与在审分支需单独举证。<a href="review/issue-map-2716.zh.html#reference-owners">查看分工</a>。</p>
+<h3 id="dispatch-review">父 Worker 派发后，哪一步可以先完成？</h3>
+<p><a href="review/parent-worker-dispatch.md">afb44fdd4 的八组单机模拟实验</a>没有建域，输入输出互相独立。Local Mailbox 和 Direct MPI 都能在同一父 Run 内先拿到另一个子树的单任务回执。拆成两轮，后轮仍等前轮完成才派发。同一 Decode 的第二次回调在两种组织下都要等第一次完成。</p>
+<p><a href="https://github.com/hw-native-sys/simpler/blob/afb44fdd4b06223bfc2fd798c8602bec2160339e/docs/execution-model.md#L41-L56">主线允许串行或重叠</a>。评审声称支持并行的方案时，按目标分别设置门控。以实际事件和数据为准，超时仅用来防止挂死。</p>
+<div class="rulelist">
+<div><b>不同子树能否独立交付？</b><span>两轮只发往各自的空闲子树，构图已结束。扣住 Prefill，要求 <code>root.wait_any([hP, hD])</code> 返回 Decode 的句柄，<code>hD.result()</code> 成功且输出正确。连续发多轮 Decode 检查容量能否归还。另测依赖 Prefill 生成 KV 的请求，确保仍等就绪。</span></div>
+<div><b>同一目标能否按序提前入队？</b><span>扣住第 16 轮设备完成，要求 17 已进入 Decode 回调，且两卡各自确认原生入队。只放行 16，保持 17 阻塞，要求能独立取回 16 的正确结果。分测普通参数、同域双槽、逐卡与 Group/SPMD。单槽允许排队等待。</span></div>
+<div><b>谁保护资源和内容？</b><span>建议常驻资源由覆盖使用者的最小子树持有，临时资源随本轮及派生任务退出。申请释放后拒绝新使用，在途引用保留到引擎、子任务和回写结束。<a href="https://github.com/hw-native-sys/simpler/blob/afb44fdd4b06223bfc2fd798c8602bec2160339e/python/simpler/worker.py#L17640-L17656">应用保证输入稳定、输出及别名独占</a>，等跨卡读者和外部拷贝完成再复用槽位，或分槽。域相同本身不构成数据依赖。</span></div>
+</div>
+<p class="note"><b>适用范围</b>在审的 <a href="https://github.com/hw-native-sys/simpler/pull/3944">#3944</a> 看通信区跨轮复用，<a href="https://github.com/hw-native-sys/simpler/pull/3977">#3977</a> 的嵌套用例看同一父请求中的多个 L2 任务。两者都不能单独证明上述两轮并行。参见<a href="communication-architecture.zh.html#worker-dispatch">资源归属建议</a>与<a href="communication-architecture.zh.html#dispatch-evidence">阻塞位置及真卡验收</a>。</p>
 <h3 id="caller-review">同一项能力换后端，谁需要改代码？</h3>
 <p>先写出执行这项任务必需的选择。若用户得到的效果、资源预算、完成条件和失败处理都相同，替换实现应当只改 Platform 的适配代码。专用内核需要匹配新指令时，改动可以到达内核和它的资源声明。逐层核对<a href="communication-architecture.zh.html#caller-interfaces">跨卡读取示例</a>。</p>
 <div class="rulelist">
@@ -424,7 +435,7 @@ a{color:inherit}
 <label><input type="checkbox"><span><b>下一个后端能复用什么？</b> 指出共享的代码、同一组正反测试和所需硬件证据。保留实际执行的版本、配置与测量条件。</span></label>
 <div class="checkfoot" hidden><output aria-live="polite"></output><button id="clear">清空勾选</button></div>
 </div>
-<p class="closing"><b>建议从一笔异步写入开始。</b> 先用 A5 的登记失败和 A3 的取消排空，写出相同的结果判据。再让第二种引擎复用这套测试。若加入它仍需在每个调度器里解释新的错误码，就继续收紧接口。</p>
+<p class="closing"><b>接入传输引擎时，建议从一笔异步写入开始。</b> 先用 A5 的登记失败和 A3 的取消排空，写出相同的结果判据。再让第二种引擎复用这套测试。若加入它仍需在每个调度器里解释新的错误码，就继续收紧接口。</p>
 </section>
 <footer>文章讨论 <a href="https://github.com/hw-native-sys/simpler/issues/2716">Worker L3+ 四方向</a> 的设计和评审方法。代码片段均链接固定版本，未据此推断硬件验收或实时进度。<div><a href="communication-architecture.zh.html">通信架构与访问能力 ↗</a><a href="roadmap.html">路线图与依赖 ↗</a><a href="#top">回到页首 ↑</a></div></footer>
 </main>

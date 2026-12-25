@@ -2,9 +2,9 @@
 
 [父 Worker 如何并行调度多个 L3](review/parent-worker-dispatch.md) · 2026-12-25，main `afb44fdd4`。单机模拟对照独立子树的结果交付与同一个 Decode 的连续两轮调用。
 
-[通信路线图与 DAG](roadmap.html) · 2026-12-18。按三类能力和三个场景阅读进展。优先复审 [#3739](https://github.com/hw-native-sys/simpler/pull/3739) 的句柄与注销，平行跟进 [#3085](https://github.com/hw-native-sys/simpler/issues/3085) 的故障恢复。
+[通信路线图与 DAG](roadmap.html) · 2026-12-25。先复核 [#3958](https://github.com/hw-native-sys/simpler/pull/3958) 的启动时限和逐 rank 清理。独立子树先验跨父请求交付，同一子树再验双卡提前入队。并行排查 [#3085](https://github.com/hw-native-sys/simpler/issues/3085) 的 URMA 故障恢复。
 
-[Worker 怎样传递域、数据视图和内核](communication-architecture.zh.html#worker-references) 说明同一段应用编排可以复用到哪一步。先看[两种 Direct MPI 启动入口的注销差异](communication-architecture.zh.html#registration-check)、[评审问题](managing-complexity.zh.html#reference-review)与[建议分工](review/issue-map-2716.zh.html#reference-owners)。2026-12-17 本机实测 main `c075f479e7eac97ec75863be3175e845894f5279`，141 项单元测试和 6 个主线模拟场景通过，额外对照复现了注销问题。源码比对至 `8ebcd017f66f72464f49c907b44681568847d5c7`。
+[父级派发与资源管理](communication-architecture.zh.html#worker-dispatch) · [两个验收场景](managing-complexity.zh.html#dispatch-review) · [任务归属](review/issue-map-2716.zh.html#dispatch-owners)。[跨层传参](communication-architecture.zh.html#worker-references)区分数据视图、域和内核。此前复现的 [#3701](https://github.com/hw-native-sys/simpler/issues/3701) 已由 [#3809](https://github.com/hw-native-sys/simpler/pull/3809) 修复，见[注册与注销](communication-architecture.zh.html#registration-check)。
 
 [应用开发者怎样写通信程序](communication-architecture.zh.html#application-api) 对照 L3 两种执行路径与 L4 跨 L3 用法，附[可运行的双成员 AllReduce](communication-architecture.zh.html#app-demo)、[评审问题](managing-complexity.zh.html#app-review)和[验收归属](review/issue-map-2716.zh.html#app-owners)。2026-12-17 核对 main `bba6078293474ea1ccfc3258b3eafa79912010f0`。本机验证覆盖 5 个 Direct MPI 模拟场景，单元测试 677 项通过、2 项跳过。范围与退出告警见[核验证据](communication-architecture.zh.html#app-evidence)。
 
@@ -46,12 +46,12 @@
 
 ## 快照范围
 
-- 2026-12-25 的核验限于父级调度研究，路线图和历史结论按各自日期阅读。文档守卫通过 14/16。既有开放登记为 274/327，缺 53 项。主线提交 `77e5a80ee` 缺少匹配的合并信息，合入覆盖检查无法判定。
+- 2026-12-25 北京时间 09:54，路线图基线 [main `afb44fdd4`](https://github.com/hw-native-sys/simpler/commit/afb44fdd4b06223bfc2fd798c8602bec2160339e)。本轮无新增上板记录。单机模拟结论只用于父级调度，实机结论保留原验证版本。
 
 - 通信架构前三章以 `d805d5a6`、第 4.1 至 4.4 节以 `96a7e26f4`、第 4.5 至 4.7 节和第 5.4 节回环以 `eba871485`、第 5.1 节以 `28df3a087` 为基线。复杂度文章原案例保留 `1eb879dd7`。各节单列的测试版本和候选版本仍按原记录。
-- 归属页使用 2026-12-16 北京时间 14:56 的树和开放项观察，共 212 个去重 Issue，归类证据为 `eba871485`。三个能力方向是本地讨论建议，GitHub 仍按四个方向跟踪。内部任务索引和进展记录仅在本地维护。
-- 2026-12-18 本地 16 项守卫全部通过。开放项登记 310 / 310，合入区间登记 706 / 706。本地页面检查覆盖 1440、390 和 320 像素宽度。
-- #2716 原生树 82 节点、81 条归属边，另核 19 个相关 Issue。路线图包含 13 个交接节点、11 条关系及 7 条资源迁移合同关系。2026-12-18 17:53 北京时间核对归属树，18:10 核对 main。
+- [任务归属](review/issue-map-2716.zh.html) 收录 94 个树内节点与 158 个树外开放问题，共 252 个去重 Issue。三类能力是维护建议，GitHub 按四个方向跟踪。内部进展表仅在本地维护。
+- 本地 16 项文档守卫通过。开放登记 330 / 330，包含 200 个 Issue 与 130 个目标为 main 的 PR。合入区间 868 个提交，对应 861 / 861 个已登记 PR。
+- #2716 原生树 94 节点、93 条归属边，另核 21 个相关 Issue。路线图核对 122 个相关 main PR，97 个合入版本均在基线历史内。13 个交接节点、11 条关系与 7 条资源迁移合同关系独立于父链。
 - 各项状态和硬件结论保留各自的观察日期。父子归属与执行先后分别记录。
 - 2026-11-14 快照的 16 项文档守卫通过；桌面 1500 与窄屏 390 的五个视图及交互通过。模型节点回流、模型下一步回流、遗漏四方向的三项负对照均被拒绝。
 - 历史目标继续保留原归属，不恢复 RA / DS / EX 本地实施轨。全仓元数据登记只防遗漏，不扩大当前维护范围。
