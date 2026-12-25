@@ -272,3 +272,4 @@ class _CallableIdentityState:
     eligible_worker_ids: tuple[int, ...] = field(default_factory=tuple)
     # Handles using this scheduler's local slot, excluding pure forwarding and root entries.
     direct_ref_count: int = 0
+    snapshot_keepalives: tuple[Any, ...] = field(default_factory=tuple)

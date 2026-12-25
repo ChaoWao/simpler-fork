@@ -1013,6 +1013,7 @@ class _CallableRegistration:
     digest: bytes
     payload: bytes | None = None
     local_program: _LocalProgram | None = None
+    snapshot_keepalives: tuple[Any, ...] = ()
 
 
 def _publish_l4_members(domain: CommDomainHandle | GlobalCommDomainView, plan: WorkerPlan) -> None:
@@ -1845,7 +1846,10 @@ def _remove_local_identity(
 
 
 def _pack_py_callable_payload(target) -> bytes:
-    payload = cloudpickle.dumps(target)
+    return _encode_py_callable_payload(cloudpickle.dumps(target))
+
+
+def _encode_py_callable_payload(payload: bytes) -> bytes:
     return (
         _PY_CALLABLE_HEADER.pack(
             _PY_CALLABLE_MAGIC,
@@ -1873,7 +1877,9 @@ def _import_registration(target: str, *, mailbox: bool) -> _CallableRegistration
     )
 
 
-def _build_callable_registration(worker: Worker, target, *, disable_pgo: bool = False) -> _CallableRegistration:
+def _build_callable_registration(
+    worker: Worker, target, *, disable_pgo: bool = False, inherit_shared: bool = False
+) -> _CallableRegistration:
     if not isinstance(disable_pgo, bool):
         raise TypeError("disable_pgo must be a bool")
     if disable_pgo:
@@ -1907,7 +1913,14 @@ def _build_callable_registration(worker: Worker, target, *, disable_pgo: bool = 
     if not callable(target):
         raise TypeError("Worker.register: non-ChipCallable target must be callable")
     require_synchronous_callback(target, "Worker.register: Python target")
-    payload = _pack_py_callable_payload(target)
+    snapshot_keepalives: tuple[Any, ...] = ()
+    if inherit_shared:
+        from ._callable_pickle import dumps_local_callback  # noqa: PLC0415
+
+        serialized, snapshot_keepalives = dumps_local_callback(target)
+        payload = _encode_py_callable_payload(serialized)
+    else:
+        payload = _pack_py_callable_payload(target)
     descriptor = build_python_serialized_descriptor(payload)
     hashid = compute_callable_hashid(descriptor)
     return _CallableRegistration(
@@ -1918,6 +1931,7 @@ def _build_callable_registration(worker: Worker, target, *, disable_pgo: bool = 
         hashid=hashid,
         digest=hashid_to_digest(hashid),
         payload=payload,
+        snapshot_keepalives=snapshot_keepalives,
     )
 
 
@@ -8152,6 +8166,7 @@ class Worker:
                 descriptor=reg.descriptor,
                 slot_id=-1,
                 target=reg.target,
+                snapshot_keepalives=reg.snapshot_keepalives,
             )
 
         # One digest can reach a direct child and a deeper subtree through
@@ -8194,7 +8209,7 @@ class Worker:
             if state.ref_count:
                 # A live forwarding reference can acquire a new slot later.
                 state.slot_id = -1
-        if state.ref_count == 0:
+        if state.ref_count == 0 and not (state.snapshot_keepalives and state.digest in self._uncertain_hashids):
             self._identity_registry.pop(state.digest)
 
     def _resolve_handle_locked(
@@ -8712,6 +8727,10 @@ class Worker:
             self._wait_out_init_locked("register")
             if self._lifecycle is _Lifecycle.NEW:
                 return reserve()
+        # User pickle hooks run outside the lifecycle lock. If init won the
+        # race, live children may not have inherited the captured storage.
+        if registration.program.snapshot_keepalives:
+            registration.program = _build_callable_registration(self, registration.program.target)
         if registration.root_only:
             with self._operation_lease("register"):
                 return reserve()
@@ -8788,8 +8807,11 @@ class Worker:
         Chip programs default to all L2s. Python orchestrations select this
         scheduler and sub programs select its direct CPU pool. Select an
         absolute level or an exact list of child references or topology nodes.
-        On a declared tree, only a root-only orchestration may capture a closure.
         Child schedulers import a module-level function on either transport.
+        Before init, local Mailbox SubWorkers preserve already-shared CPU
+        tensor storage captured by a callback. Other captures, live SubWorker
+        registration and Direct MPI use ordinary serialized values. A
+        root-only orchestration accesses its live application objects directly.
 
         On host_build_graph, ``disable_pgo=True`` opts a ChipCallable out of
         Calendar PGO for A5 (including simulation) or A6 L2. The option is
@@ -18320,7 +18342,16 @@ class Worker:
                     has_pending_outcome = (
                         result is not None or deferred_run_interrupt is not None or deferred_teardown_exc is not None
                     )
-                    if not (has_pending_outcome and not self._teardown_attempted):
+                    with self._registry_lock:
+                        snapshots_pending = any(state.snapshot_keepalives for state in self._identity_registry.values())
+                    if not (
+                        (has_pending_outcome and not self._teardown_attempted)
+                        or (
+                            snapshots_pending
+                            and teardown_tree
+                            and (not teardown_completed or self._sub_pids or self._next_level_pids)
+                        )
+                    ):
                         with self._registry_lock:
                             detached_registry = (
                                 self._callable_registry,
