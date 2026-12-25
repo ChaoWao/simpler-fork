@@ -1,5 +1,7 @@
 # simpler 核心设计快照
 
+[父 Worker 如何并行调度多个 L3](review/parent-worker-dispatch.md) · 2026-12-25，main `afb44fdd4`。单机模拟对照独立子树的结果交付与同一个 Decode 的连续两轮调用。
+
 [通信路线图与 DAG](roadmap.html) · 2026-12-18。按三类能力和三个场景阅读进展。优先复审 [#3739](https://github.com/hw-native-sys/simpler/pull/3739) 的句柄与注销，平行跟进 [#3085](https://github.com/hw-native-sys/simpler/issues/3085) 的故障恢复。
 
 [Worker 怎样传递域、数据视图和内核](communication-architecture.zh.html#worker-references) 说明同一段应用编排可以复用到哪一步。先看[两种 Direct MPI 启动入口的注销差异](communication-architecture.zh.html#registration-check)、[评审问题](managing-complexity.zh.html#reference-review)与[建议分工](review/issue-map-2716.zh.html#reference-owners)。2026-12-17 本机实测 main `c075f479e7eac97ec75863be3175e845894f5279`，141 项单元测试和 6 个主线模拟场景通过，额外对照复现了注销问题。源码比对至 `8ebcd017f66f72464f49c907b44681568847d5c7`。
@@ -43,6 +45,8 @@
 模型应用、跨仓性能与通用 Kernel/capture 不进入当前进展、下一步或依赖图。历史交接资料保留供追溯，不继续维护其业务进度。L3+ 必需的 L2 通信、资源和后端接入仍属四方向。
 
 ## 快照范围
+
+- 2026-12-25 的核验限于父级调度研究，路线图和历史结论按各自日期阅读。文档守卫通过 14/16。既有开放登记为 274/327，缺 53 项。主线提交 `77e5a80ee` 缺少匹配的合并信息，合入覆盖检查无法判定。
 
 - 通信架构前三章以 `d805d5a6`、第 4.1 至 4.4 节以 `96a7e26f4`、第 4.5 至 4.7 节和第 5.4 节回环以 `eba871485`、第 5.1 节以 `28df3a087` 为基线。复杂度文章原案例保留 `1eb879dd7`。各节单列的测试版本和候选版本仍按原记录。
 - 归属页使用 2026-12-16 北京时间 14:56 的树和开放项观察，共 212 个去重 Issue，归类证据为 `eba871485`。三个能力方向是本地讨论建议，GitHub 仍按四个方向跟踪。内部任务索引和进展记录仅在本地维护。
@@ -93,6 +97,7 @@
 - [w2-p1b-endpoint-convergence.md](w2-p1b-endpoint-convergence.md)
 - [review/pr-2635.md](review/pr-2635.md)
 - [l3plus-design.md](l3plus-design.md)
+- [review/parent-worker-dispatch.md](review/parent-worker-dispatch.md)
 - [review/track-2716.md](review/track-2716.md)
 - [review/issue-map-2716.zh.html](review/issue-map-2716.zh.html)
 - [goal-sources.json](goal-sources.json)

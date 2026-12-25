@@ -1,5 +1,5 @@
 {
-  "published": "2026-12-18",
+  "published": "2026-12-25",
   "branch_base": "3e0e9f2e17ffc9fdba1023d0f26d4ceda4e09092",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
@@ -175,8 +175,8 @@
     },
     {
       "path": "goal-sources.json",
-      "source_sha256": "bc2f8fd3769fcdafe9492f181de032265f2d383fd278ca86c38c4e200405913d",
-      "published_sha256": "7fd092257c7400a4d8268784382205a023a836289db09a16d6492d9ec62e06af",
+      "source_sha256": "1b4b8f687fe19d3fbd1f8f3c49ec7dc11d15fbc9a0b1df3e4415e2dd7e4e54f9",
+      "published_sha256": "1c4d500128d864f58ff96a7185118ae8954601c3de40a4ddfc4776fc07c1177b",
       "export_scope": "Snapshot of published design references and ownership. Local research notes remain outside the export."
     },
     {
@@ -369,6 +369,11 @@
       "application_api_baseline": "bba6078293474ea1ccfc3258b3eafa79912010f0",
       "worker_references_baseline": "c075f479e7eac97ec75863be3175e845894f5279",
       "worker_references_compared_through": "8ebcd017f66f72464f49c907b44681568847d5c7"
+    },
+    {
+      "path": "review/parent-worker-dispatch.md",
+      "source_sha256": "cceb181ea13fab82c7ebafced86589e8b43429aaaea4626c899e8c0ffa6c1545",
+      "published_sha256": "cceb181ea13fab82c7ebafced86589e8b43429aaaea4626c899e8c0ffa6c1545"
     }
   ],
   "omitted_local_references": [
@@ -443,22 +448,29 @@
   "pr_2714_review_date": "2026-11-10",
   "roadmap_main": "b7c4a3c9fb6c73cda7ef470198b24c1f8994fb8e",
   "doc_checks": {
-    "passed": 16,
+    "passed": 14,
     "total": 16,
-    "observed_on": "2026-12-18",
-    "pre_existing_failures": [],
-    "comparison": "16 项守卫通过。开放与合入登记按类型及完整编号检查。",
+    "observed_on": "2026-12-25",
+    "pre_existing_failures": [
+      "check-open-coverage.py",
+      "check-merged-coverage.py"
+    ],
+    "comparison": "开放项缺口与合入检查输出同研究前。其余守卫通过。",
     "open_inventory": {
-      "queried": 310,
-      "registered": 310,
-      "missing": 0
+      "queried": 327,
+      "registered": 274,
+      "missing": 53
     },
     "merged_inventory": {
-      "queried": 706,
-      "registered": 706,
-      "missing": 0
+      "status": "unknown",
+      "missing_merge_metadata": "77e5a80eea356dbc0922f3faaa5bd62697e91a0b"
     }
   },
   "pr_2893_review_head": "4f04c79446882dde96bb5b173bb7d584ef230afa",
-  "pr_2893_merge": "37c2ad5e1e083c9e805e24c002702423eef61c18"
+  "pr_2893_merge": "37c2ad5e1e083c9e805e24c002702423eef61c18",
+  "parent_dispatch_baseline": "afb44fdd4b06223bfc2fd798c8602bec2160339e",
+  "parent_dispatch_pr_heads": {
+    "3977": "357d7a515c9a18d314bed3d178dd8a01af528e9c",
+    "3944": "e507db10e0b9f56da1abd6736e0e85673bfc27be"
+  }
 }

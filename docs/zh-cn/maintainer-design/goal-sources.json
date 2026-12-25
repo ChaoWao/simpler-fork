@@ -1464,6 +1464,7 @@
     "simpler-pr-list.html": "候选排期投影；SPL 编号按 work-items §6/§7 映射，源码证据与状态仅取工作项；本地 C/M/E 编号不得自成实施线",
     "review/pr-2635.md": "#2720 公共 Region/SPSC 与失败身份评审；#2460 surface 交接，实施状态见工作项",
     "l3plus-design.md": "RA/GitHub 方向入口 设计原则与具名源码地图；约束复用现有工作项，不新增实现目标",
+    "review/parent-worker-dispatch.md": "#2721 父级调度与子树并行的模拟证据，部署约束参见 #2724，资源保活参见 #2722",
     "review/track-2716.md": "2716 四方向范围、具名证据与维护动作；业务状态在 GitHub，本地合同状态见 work-items",
     "review/ra-handoff.md": "资源旧编号的一次性交接；非活跃任务或状态表",
     "review/qwen-handoff.md": "#2658：Qwen 旧目标与验收的静态交接，不维护进度",
