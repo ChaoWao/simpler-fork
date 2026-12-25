@@ -51,6 +51,7 @@ def _program(worker: Worker, kind: str, target, *, local: bool, disable_pgo: boo
         _build_callable_registration,
         _CallableRegistration,
         _import_registration,
+        _Lifecycle,
         _load_py_import_target,
     )
 
@@ -69,7 +70,13 @@ def _program(worker: Worker, kind: str, target, *, local: bool, disable_pgo: boo
         return _CallableRegistration(
             target, "PYTHON_SERIALIZED", "LOCAL_PYTHON", descriptor, "sha256:" + digest.hex(), digest
         )
-    return _build_callable_registration(worker, target, disable_pgo=disable_pgo)
+    inherit_shared = (
+        kind == "sub"
+        and worker._lifecycle is _Lifecycle.NEW
+        and worker._mpi_direct_session is None
+        and not worker._use_default_l3_mpi
+    )
+    return _build_callable_registration(worker, target, disable_pgo=disable_pgo, inherit_shared=inherit_shared)
 
 
 @dataclass

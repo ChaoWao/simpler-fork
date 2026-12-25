@@ -25,7 +25,7 @@ SPYC payload:
   payload: bytes
 ```
 
-The `payload` field is `cloudpickle.dumps(target)`.
+The `payload` field is a cloudpickle serialization of the target.
 
 Targets validate the envelope before unpickling:
 
@@ -74,6 +74,22 @@ the payload envelope and the descriptor digest, rejects a mismatch and
 installs the callable in a private local slot. Repeated acquisitions share
 the installed program until the last reference is released.
 
+Before `init()`, a local Mailbox SubWorker callback preserves CPU Torch
+storages that the application already placed in shared memory. Tensor views
+keep their dtype, storage offset and strides. The local pickler records the
+existing inherited FD identity or named mapping without moving its storage.
+The registration retains the serialized storage snapshot independently of
+later changes to the original closure. Every target validates an inherited
+FD before mapping it. Installing one payload on multiple SubWorkers does not
+consume a single-use descriptor or transfer reference.
+
+This optional integration does not import Torch into applications that do not
+use it. Non-shared tensors remain value copies. Registrations made after
+`init()`, Direct MPI callbacks and imported child-scheduler orchestrations
+keep their normal serialization behavior; return their results through
+explicit task outputs. A root-only orchestration runs in the application and
+continues to access its live objects directly.
+
 ## Unregister
 
 Unregister is digest-owned. A child decrements the target-local refcount for
@@ -84,6 +100,9 @@ If post-start register fails after a partial install, the parent sends
 best-effort digest-owned cleanup. If cleanup cannot be confirmed, that hashid
 is marked uncertain on the Worker and later attempts to register the same
 hashid are rejected until the Worker is restarted.
+Shared-storage snapshots remain owned while an uncertain registration or
+unconfirmed local teardown can still need them. Confirmed close releases
+these references together with the callable registries.
 
 ## Supported Targets
 

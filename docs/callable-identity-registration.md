@@ -300,7 +300,9 @@ payload identity:
 - `payload_format_version` and `serializer_id` identify the existing Python
   callable payload envelope and serializer.
 - `payload_sha256` is computed over the exact serializer output bytes. For
-  `CLOUDPICKLE`, these are the bytes returned by `cloudpickle.dumps(target)`,
+  `CLOUDPICKLE`, these are the cloudpickle serialized target bytes, including
+  the local shared-storage reducers described in
+  [Python callable serialization](python-callable-serialization.md#registration-flow),
   not the `SPYC` envelope header.
 
 `payload_format_version` is the Python callable wire payload version from
@@ -315,7 +317,7 @@ the callable.
 
 | Value | Name | Serializer output |
 | ----- | ---- | ----------------- |
-| `1` | `CLOUDPICKLE` | `cloudpickle.dumps(target)` bytes |
+| `1` | `CLOUDPICKLE` | Cloudpickle serialized target bytes |
 
 This document does not define a separate serializer registry.
 
