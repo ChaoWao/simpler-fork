@@ -64,10 +64,10 @@ Member order can differ across runs. In each run, `workers[i]` receives
 On A3 and A5, a Direct MPI L3 using `host_build_graph` applies the same
 checks to adjacent runs with one task per participating chip. Each L2
 must have staging capacity for the successor. Singles, explicit groups
-and `SpmdTaskArgs` groups can alternate within a retained Device domain
-request. A group that needs chunked Host staging or a first-use Host FD
-stays at the FIFO head until normal dispatch. The scheduler checks the
-entire group before it reserves any target for early preparation.
+and `SpmdTaskArgs` groups can alternate on the same retained Device domain.
+A group that needs chunked Host staging or a first-use Host FD stays at
+the FIFO head until normal dispatch. The scheduler checks the entire
+group before it reserves any target for early preparation.
 
 ## Invariants
 
