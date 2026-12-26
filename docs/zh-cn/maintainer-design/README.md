@@ -2,7 +2,7 @@
 
 [父 Worker 如何并行调度多个 L3](review/parent-worker-dispatch.md) · 2026-12-25，main `afb44fdd4`。单机模拟对照独立子树的结果交付与同一个 Decode 的连续两轮调用。
 
-[通信路线图与 DAG](roadmap.html) · 2026-12-25。先复核 [#3958](https://github.com/hw-native-sys/simpler/pull/3958) 的启动时限和逐 rank 清理。独立子树先验跨父请求交付，同一子树再验双卡提前入队。并行排查 [#3085](https://github.com/hw-native-sys/simpler/issues/3085) 的 URMA 故障恢复。
+[通信路线图与 DAG](roadmap.html) · 2026-12-26。先核对 [#4026](https://github.com/hw-native-sys/simpler/pull/4026) 的 Group 远端窗口解析，再用生成的 HOST 验证同域双槽。并行核对 [#3830](https://github.com/hw-native-sys/simpler/issues/3830) 下本地与 MPI 的根操作权限。
 
 [父级派发与资源管理](communication-architecture.zh.html#worker-dispatch) · [两个验收场景](managing-complexity.zh.html#dispatch-review) · [任务归属](review/issue-map-2716.zh.html#dispatch-owners)。[跨层传参](communication-architecture.zh.html#worker-references)区分数据视图、域和内核。此前复现的 [#3701](https://github.com/hw-native-sys/simpler/issues/3701) 已由 [#3809](https://github.com/hw-native-sys/simpler/pull/3809) 修复，见[注册与注销](communication-architecture.zh.html#registration-check)。
 
@@ -46,12 +46,12 @@
 
 ## 快照范围
 
-- 2026-12-25 北京时间 09:54，路线图基线 [main `afb44fdd4`](https://github.com/hw-native-sys/simpler/commit/afb44fdd4b06223bfc2fd798c8602bec2160339e)。本轮无新增上板记录。单机模拟结论只用于父级调度，实机结论保留原验证版本。
+- 2026-12-26 北京时间 20:08，路线图基线 [main `e95178320`](https://github.com/hw-native-sys/simpler/commit/e95178320adfea729502edb403a7398a2b34f09b)。源码、模拟和实机证据分别标明适用版本。
 
 - 通信架构前三章以 `d805d5a6`、第 4.1 至 4.4 节以 `96a7e26f4`、第 4.5 至 4.7 节和第 5.4 节回环以 `eba871485`、第 5.1 节以 `28df3a087` 为基线。复杂度文章原案例保留 `1eb879dd7`。各节单列的测试版本和候选版本仍按原记录。
-- [任务归属](review/issue-map-2716.zh.html) 收录 94 个树内节点与 158 个树外开放问题，共 252 个去重 Issue。三类能力是维护建议，GitHub 按四个方向跟踪。内部进展表仅在本地维护。
-- 本地 16 项文档守卫通过。开放登记 330 / 330，包含 200 个 Issue 与 130 个目标为 main 的 PR。合入区间 868 个提交，对应 861 / 861 个已登记 PR。
-- #2716 原生树 94 节点、93 条归属边，另核 21 个相关 Issue。路线图核对 122 个相关 main PR，97 个合入版本均在基线历史内。13 个交接节点、11 条关系与 7 条资源迁移合同关系独立于父链。
+- [任务归属](review/issue-map-2716.zh.html) 收录 97 个树内节点与 162 个树外开放问题，共 259 个去重 Issue。三类能力是维护建议，GitHub 按四个方向跟踪。
+- 本地 16 项文档守卫通过。开放登记 330 / 330，包含 202 个 Issue 与 128 个目标为 main 的 PR。合入区间 922 个提交，对应 915 / 915 个已登记 PR。
+- #2716 原生树 97 节点、96 条归属边，另核 22 个相关 Issue。路线图核对 145 个相关 main PR，122 个合入版本均在基线历史内。13 个交接节点、11 条关系与 7 条资源迁移合同关系独立于父链。
 - 各项状态和硬件结论保留各自的观察日期。父子归属与执行先后分别记录。
 - 2026-11-14 快照的 16 项文档守卫通过；桌面 1500 与窄屏 390 的五个视图及交互通过。模型节点回流、模型下一步回流、遗漏四方向的三项负对照均被拒绝。
 - 历史目标继续保留原归属，不恢复 RA / DS / EX 本地实施轨。全仓元数据登记只防遗漏，不扩大当前维护范围。

@@ -2209,8 +2209,8 @@
     }
   ],
   "dependency_graph": {
-    "observed_at": "2026-12-25T09:54:33+08:00",
-    "main_reference": "afb44fdd4b06223bfc2fd798c8602bec2160339e",
+    "observed_at": "2026-12-26T20:08:41+08:00",
+    "main_reference": "e95178320adfea729502edb403a7398a2b34f09b",
     "scope": "Worker L3+ 四方向：#2721 公共基础、#2722 通信与后端、#2723 L2 常驻执行、#2724 多级多机部署。仅跟踪四方向子项及必要外部能力；应用模型与通用 Kernel/capture 不进入当前进展。",
     "nodes": [
       {
@@ -2219,7 +2219,7 @@
         "title": "公共资源与执行合同",
         "group": "基础",
         "description": "Buffer / Tensor / Worker、控制响应、Callable 与寿命。",
-        "note": "子树注册、根程序句柄和远端 Buffer 归属检查已合入。#3701 由 #3809 修复，#3841 隔离父子注册。#3975 仍在统一读写语义。",
+        "note": "#3985、#3986 仍开放。#3999 支持独立子树先交付，#4000 支持同一子树有序双槽，限满足条件的单目标请求。#4009 收回依赖管理。",
         "state": "open",
         "url": "https://github.com/hw-native-sys/simpler/issues/2721",
         "evidence": [
@@ -2227,7 +2227,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2721",
             "label": "#2721 · 正文",
             "sha256": "ab89a800d290f9474599f190c45d300477783dd8c8e9241ce1e7a44503fa938a",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2237,7 +2237,7 @@
         "title": "统一 Buffer / Tensor",
         "group": "基础",
         "description": "公开模型、参数绑定、本地 IO、Remote 与关闭。",
-        "note": "逻辑 Worker ID 已可定位资源。#3840 检查远端 Buffer 的 Worker 和会话，#3868 保留导入窗口。#3338 与 #3086 仍开放。",
+        "note": "#3840 检查远端 Buffer 归属，#3971 回收本地 Host 记录。#4030 处理私有映射，#4024 处理别名依赖，均在审。",
         "state": "open",
         "url": "https://github.com/hw-native-sys/simpler/issues/2460",
         "evidence": [
@@ -2245,7 +2245,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2460",
             "label": "#2460 · 正文",
             "sha256": "20f03b873343ae6fef97ff184b6db852a421a708fd71dd4a00902dccff3075cc",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2255,7 +2255,7 @@
         "title": "Region 与必要同步",
         "group": "基础",
         "description": "共享区间、真实可访问性和必要同步。",
-        "note": "#3581 的 A3 TMR Direct MPI Region 已合入。#3767 跨机 L2、#3944 本地 L3–L2 跨轮复用、#2635 队列提案仍开放。",
+        "note": "#3581 提供 A3 Direct MPI Region。#3994 跟踪域的逐轮使用。#3944 的长期区间和 #3767 的跨机区间仍在审。",
         "state": "open",
         "url": "https://github.com/hw-native-sys/simpler/issues/2720",
         "evidence": [
@@ -2263,7 +2263,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2720",
             "label": "#2720 · 正文",
             "sha256": "0ce2382b95356e29bc4d3eb101338a11cfd05ed68b0f57bb09c4598e5aa2be40",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2281,7 +2281,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2496",
             "label": "#2496 · 正文",
             "sha256": "36baae0d0d1a464fe5b14ac1318506d5cfaf774189dac049b55e2e6d6ce1781b",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2291,7 +2291,7 @@
         "title": "跨 run 通信域寿命",
         "group": "通信",
         "description": "域复用、显式释放及 Worker 关闭。",
-        "note": "#2668 支持复用与释放。#3731 已由 #3750 关闭，覆盖 Direct MPI L3 与 L4 的跨轮构图、拷贝排序和延迟回收。",
+        "note": "#3731 已关闭。#3750 支持跨轮构图，#3790 支持 Host 映射保活，#3994 跟踪每轮实际引用的域。",
         "state": "closed",
         "url": "https://github.com/hw-native-sys/simpler/issues/824",
         "evidence": [
@@ -2299,7 +2299,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/824",
             "label": "#824 · 正文",
             "sha256": "2aa481c9df92b849e2c55e0b519e5edd1c8bc103d6b23ec4f996a0c9920972dc",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2309,7 +2309,7 @@
         "title": "L4 多级与多机部署",
         "group": "部署",
         "description": "mpirun、session、endpoint、任务路由和退出观察。",
-        "note": "#3830 已完成 9/11 个子项。#3754、#3845 已合入，当前部署用 Local Mailbox 和 Direct MPI。#3739 仍开放，按拆分交付核算。",
+        "note": "#4005 统一 WorkerSpec 与 WorkerTopology。#3955、#3951 已关闭，#3830 的 12 项只剩 #4044。#4015 已补 Direct MPI 启动失败回滚。",
         "state": "open",
         "url": "https://github.com/hw-native-sys/simpler/issues/2724",
         "evidence": [
@@ -2317,7 +2317,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2724",
             "label": "#2724 · 正文",
             "sha256": "26f86e18303a39d7dfe8a9be8eaa21c827e4c347053e91692ffae57626460430",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2327,7 +2327,7 @@
         "title": "通信域与数据传输",
         "group": "通信",
         "description": "成员、建域、后端执行、完成及异常清理。",
-        "note": "A3 独立 L3 的 Direct MPI 已有同域单发和组发路径。#3311、#3315 已关闭。#3982 为 A2/A3 同机 HBG RDMA 在审扩展，#3909 支持 A5 Direct MPI 域。#3085 的 URMA 故障仍开放。",
+        "note": "#4012 支持 A5 Direct MPI 同域排队，#3977 支持单次 L3 内预备。#4021 统一 GroupTaskArgs。#4026 仍需按逻辑 Worker ID 解析窗口。",
         "state": "open",
         "url": "https://github.com/hw-native-sys/simpler/issues/2722",
         "evidence": [
@@ -2335,7 +2335,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2722",
             "label": "#2722 · 正文",
             "sha256": "b2d8053cbf364c624ea9f85087c0481856510aa26e2778a586b2e8496976dde9",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2345,7 +2345,7 @@
         "title": "单次 L2 Run 常驻",
         "group": "执行",
         "description": "多轮 work / completion、复用、STOP / drain。",
-        "note": "#3872 覆盖 A3 Direct MPI 的 TMR 区间与握手。#3849 是常驻 L3 的组反馈。单次 L2 Run 持续服务仍需整体验收。",
+        "note": "#3872、#3909 提供区间通信样例，#3849 覆盖常驻 L3。预填请求仅证明预置数据可消费。",
         "state": "open",
         "url": "https://github.com/hw-native-sys/simpler/issues/2723",
         "evidence": [
@@ -2353,7 +2353,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2723",
             "label": "#2723 · 正文",
             "sha256": "257a3458d371218ce3e1fbdb1d6c6c256cf46461c77eef301ff9b5f2c0d4e448",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2371,7 +2371,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2730",
             "label": "#2730 · 正文",
             "sha256": "3a15b0586dd0b7f3b7e9083d32f885dd816361f649e7ad45cf7cebc7cc080bcc",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2389,7 +2389,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2731",
             "label": "#2731 · 正文",
             "sha256": "55c2b7d5135f2dde83f5cfbe7460935223bee851d9162453616931bf9388e678",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2407,7 +2407,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2657",
             "label": "#2657 · 正文",
             "sha256": "da697f7e7eb3d21d1830ea99717ee5d9d19333b596c1653266d24fc5f55b920d",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2425,7 +2425,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2922",
             "label": "#2922 · 正文",
             "sha256": "9780680c30381e576722c7458998b4beca2fd5aa6b4c555c21e43ac5ca413f85",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       },
@@ -2443,7 +2443,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2938",
             "label": "#2938 · 正文",
             "sha256": "26a1a5c09e76d04c94a56c55d0b201a237b7450a91f5c1d30856f2291cf2a8c7",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ]
       }
@@ -2931,7 +2931,7 @@
         "state": "open",
         "state_reason": "",
         "body_sha256": "ab89a800d290f9474599f190c45d300477783dd8c8e9241ce1e7a44503fa938a",
-        "updated_at": "2026-12-23T06:45:15Z",
+        "updated_at": "2026-12-25T02:09:27Z",
         "category": "B",
         "parent": 2716,
         "prs": [
@@ -3073,19 +3073,109 @@
           {
             "number": 3966,
             "url": "https://github.com/hw-native-sys/simpler/pull/3966",
+            "state": "MERGED",
+            "head": "b4878600525c438b8604a5556f3fb43361048e88",
+            "merge": "91204539bd5ee165f3d6a7021fecdbf772e05c5b",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3971,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3971",
+            "state": "MERGED",
+            "head": "1f26b34c3c79b1f32b488a6421221e1f19f0b3f8",
+            "merge": "695d55c9c8fb86becb17360fb666462bf6e06d9a",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3994,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3994",
+            "state": "MERGED",
+            "head": "d4f5d1b24a4ccb77e23c5543126914193a3f1ae3",
+            "merge": "299cf5a737931660fd5af8b845581ba99eada24f",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3999,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3999",
+            "state": "MERGED",
+            "head": "bc55930eab2550158750c9fc324605a00164af6e",
+            "merge": "f4297c417b3afda8cfd8b2624289655026fdad09",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4000,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4000",
+            "state": "MERGED",
+            "head": "288e71dd8bce5a0ceca80243d2523d65ea5bd985",
+            "merge": "6307c627f4374aa009e2fc0cf9c6b4f43de96fd6",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4005,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4005",
+            "state": "MERGED",
+            "head": "64076b4f2153edd488e3718da0b1bdef2d0850a9",
+            "merge": "8b1b3e2537707a751b3383268fce925d6629b5b8",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4009,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4009",
+            "state": "MERGED",
+            "head": "0132682d9b64d2be7fa6c3eac8b20b2c3a63c269",
+            "merge": "538d5f31c70ef23438fe89a7df0b5a70ff0b2c03",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4019,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4019",
+            "state": "MERGED",
+            "head": "84b2e46b792c600b92d4be899d1293ac5755b06d",
+            "merge": "c6e56ebccbdd5a3baf8336d40a3676de30cc5894",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4024,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4024",
             "state": "OPEN",
-            "head": "3d59ca747f8386d23240d4008e7ab8e56978e807",
+            "head": "3b00f63ca7e69b61df496d12fe9a08b09bfc8027",
             "merge": null,
             "draft": false,
             "in_main": false
           },
           {
-            "number": 3971,
-            "url": "https://github.com/hw-native-sys/simpler/pull/3971",
+            "number": 4026,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4026",
             "state": "OPEN",
-            "head": "c9ffc6642d9b8524681360d37f46016b029bee8a",
+            "head": "dba33145f14d41260c4722408a2ba4089d913c62",
             "merge": null,
-            "draft": true,
+            "draft": false,
+            "in_main": false
+          },
+          {
+            "number": 4030,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4030",
+            "state": "OPEN",
+            "head": "8719e92238a3d02241ee6b0d8e6f6db5b4884a4d",
+            "merge": null,
+            "draft": false,
+            "in_main": false
+          },
+          {
+            "number": 4045,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4045",
+            "state": "OPEN",
+            "head": "a0f988029ed38934de0fcc0c36a5b659fca83c44",
+            "merge": null,
+            "draft": false,
             "in_main": false
           }
         ]
@@ -3167,10 +3257,46 @@
           {
             "number": 3971,
             "url": "https://github.com/hw-native-sys/simpler/pull/3971",
+            "state": "MERGED",
+            "head": "1f26b34c3c79b1f32b488a6421221e1f19f0b3f8",
+            "merge": "695d55c9c8fb86becb17360fb666462bf6e06d9a",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3994,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3994",
+            "state": "MERGED",
+            "head": "d4f5d1b24a4ccb77e23c5543126914193a3f1ae3",
+            "merge": "299cf5a737931660fd5af8b845581ba99eada24f",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4024,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4024",
             "state": "OPEN",
-            "head": "c9ffc6642d9b8524681360d37f46016b029bee8a",
+            "head": "3b00f63ca7e69b61df496d12fe9a08b09bfc8027",
             "merge": null,
-            "draft": true,
+            "draft": false,
+            "in_main": false
+          },
+          {
+            "number": 4026,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4026",
+            "state": "OPEN",
+            "head": "dba33145f14d41260c4722408a2ba4089d913c62",
+            "merge": null,
+            "draft": false,
+            "in_main": false
+          },
+          {
+            "number": 4030,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4030",
+            "state": "OPEN",
+            "head": "8719e92238a3d02241ee6b0d8e6f6db5b4884a4d",
+            "merge": null,
+            "draft": false,
             "in_main": false
           }
         ]
@@ -3211,13 +3337,22 @@
         "parent": 2460,
         "prs": [
           {
-            "number": 3966,
-            "url": "https://github.com/hw-native-sys/simpler/pull/3966",
+            "number": 3944,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3944",
             "state": "OPEN",
-            "head": "3d59ca747f8386d23240d4008e7ab8e56978e807",
+            "head": "7e61819355047748982818edc9e8d1de056fac1f",
             "merge": null,
             "draft": false,
             "in_main": false
+          },
+          {
+            "number": 3966,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3966",
+            "state": "MERGED",
+            "head": "b4878600525c438b8604a5556f3fb43361048e88",
+            "merge": "91204539bd5ee165f3d6a7021fecdbf772e05c5b",
+            "draft": false,
+            "in_main": true
           }
         ]
       },
@@ -3275,7 +3410,7 @@
             "number": 3767,
             "url": "https://github.com/hw-native-sys/simpler/pull/3767",
             "state": "OPEN",
-            "head": "aba552858f040ec5e0fcf3a205c2c8067d35d60f",
+            "head": "ad6adc47efee24d558678e9f93e2e5b022fb0063",
             "merge": null,
             "draft": false,
             "in_main": false
@@ -3293,10 +3428,19 @@
             "number": 3944,
             "url": "https://github.com/hw-native-sys/simpler/pull/3944",
             "state": "OPEN",
-            "head": "e507db10e0b9f56da1abd6736e0e85673bfc27be",
+            "head": "7e61819355047748982818edc9e8d1de056fac1f",
             "merge": null,
             "draft": false,
             "in_main": false
+          },
+          {
+            "number": 3994,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3994",
+            "state": "MERGED",
+            "head": "d4f5d1b24a4ccb77e23c5543126914193a3f1ae3",
+            "merge": "299cf5a737931660fd5af8b845581ba99eada24f",
+            "draft": false,
+            "in_main": true
           }
         ]
       },
@@ -3322,7 +3466,61 @@
         "updated_at": "2026-12-09T01:10:57Z",
         "category": "B",
         "parent": 2721,
-        "prs": []
+        "prs": [
+          {
+            "number": 4030,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4030",
+            "state": "OPEN",
+            "head": "8719e92238a3d02241ee6b0d8e6f6db5b4884a4d",
+            "merge": null,
+            "draft": false,
+            "in_main": false
+          }
+        ]
+      },
+      "3985": {
+        "number": 3985,
+        "title": "[Feature] 支持不同 L3 子树跨 L4 Run 独立派发、交付结果和归还容量",
+        "url": "https://github.com/hw-native-sys/simpler/issues/3985",
+        "state": "open",
+        "state_reason": "",
+        "body_sha256": "581dbcbdc047c6957775aad8480489d1e94bfa3769a66cbaa5b64b0a9d2d6232",
+        "updated_at": "2026-12-25T02:20:21Z",
+        "category": "A",
+        "parent": 2721,
+        "prs": [
+          {
+            "number": 3999,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3999",
+            "state": "MERGED",
+            "head": "bc55930eab2550158750c9fc324605a00164af6e",
+            "merge": "f4297c417b3afda8cfd8b2624289655026fdad09",
+            "draft": false,
+            "in_main": true
+          }
+        ]
+      },
+      "3986": {
+        "number": 3986,
+        "title": "[Feature] 支持同一 L3 子树跨 L4 Run 按序提前入队并独立交付前轮结果",
+        "url": "https://github.com/hw-native-sys/simpler/issues/3986",
+        "state": "open",
+        "state_reason": "",
+        "body_sha256": "c614e3dd9157ca35e0859d353c0f47e7d280d65dfc437ce97cc7e7e963e3fd83",
+        "updated_at": "2026-12-25T02:20:25Z",
+        "category": "A",
+        "parent": 2721,
+        "prs": [
+          {
+            "number": 4000,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4000",
+            "state": "MERGED",
+            "head": "288e71dd8bce5a0ceca80243d2523d65ea5bd985",
+            "merge": "6307c627f4374aa009e2fc0cf9c6b4f43de96fd6",
+            "draft": false,
+            "in_main": true
+          }
+        ]
       },
       "2722": {
         "number": 2722,
@@ -3331,7 +3529,7 @@
         "state": "open",
         "state_reason": "",
         "body_sha256": "b2d8053cbf364c624ea9f85087c0481856510aa26e2778a586b2e8496976dde9",
-        "updated_at": "2026-12-23T06:45:15Z",
+        "updated_at": "2026-12-25T02:09:32Z",
         "category": "C",
         "parent": 2716,
         "prs": [
@@ -3462,6 +3660,15 @@
             "in_main": true
           },
           {
+            "number": 3231,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3231",
+            "state": "OPEN",
+            "head": "218ccd169c23c9067d11eaf11ba00fde5f5aac1b",
+            "merge": null,
+            "draft": false,
+            "in_main": false
+          },
+          {
             "number": 3246,
             "url": "https://github.com/hw-native-sys/simpler/pull/3246",
             "state": "MERGED",
@@ -3487,6 +3694,15 @@
             "merge": null,
             "draft": true,
             "in_main": false
+          },
+          {
+            "number": 3482,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3482",
+            "state": "MERGED",
+            "head": "b81ff1b65099ec27f6e4faf8da0ff57540c41a51",
+            "merge": "be0b620899f8e646159903ec63b2d1ba7cb65a3e",
+            "draft": false,
+            "in_main": true
           },
           {
             "number": 3491,
@@ -3548,6 +3764,24 @@
             "state": "MERGED",
             "head": "ecf3f19f34262f1695f10c5b2d6200bc77fd7d39",
             "merge": "dcc53c314d34479185769d37e90445ea6ba8a968",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3626,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3626",
+            "state": "MERGED",
+            "head": "60b67ac333b03776053e917f6ef5494057432b4c",
+            "merge": "c4d71f78faa5c108a4f9474c4c5f2bbfc4196a7e",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3631,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3631",
+            "state": "MERGED",
+            "head": "5470a746e834b66ab053c19390b68bb31309d441",
+            "merge": "83c104fd40182fb52e90a6edb94a6e28cc016f3d",
             "draft": false,
             "in_main": true
           },
@@ -3627,7 +3861,7 @@
             "number": 3767,
             "url": "https://github.com/hw-native-sys/simpler/pull/3767",
             "state": "OPEN",
-            "head": "aba552858f040ec5e0fcf3a205c2c8067d35d60f",
+            "head": "ad6adc47efee24d558678e9f93e2e5b022fb0063",
             "merge": null,
             "draft": false,
             "in_main": false
@@ -3654,9 +3888,9 @@
             "number": 3784,
             "url": "https://github.com/hw-native-sys/simpler/pull/3784",
             "state": "OPEN",
-            "head": "3746ffb8ced775c15bc925acb0570af3eed5284c",
+            "head": "7093c75d51b7dd70f39958bd9fd292b0f65dc000",
             "merge": null,
-            "draft": false,
+            "draft": true,
             "in_main": false
           },
           {
@@ -3761,11 +3995,11 @@
           {
             "number": 3855,
             "url": "https://github.com/hw-native-sys/simpler/pull/3855",
-            "state": "OPEN",
+            "state": "MERGED",
             "head": "cd978f28f184284451936cec7d6acbbcf6dda404",
-            "merge": null,
+            "merge": "a3799784db708a69056b9e5f321707894f210a3b",
             "draft": false,
-            "in_main": false
+            "in_main": true
           },
           {
             "number": 3872,
@@ -3807,7 +4041,7 @@
             "number": 3944,
             "url": "https://github.com/hw-native-sys/simpler/pull/3944",
             "state": "OPEN",
-            "head": "e507db10e0b9f56da1abd6736e0e85673bfc27be",
+            "head": "7e61819355047748982818edc9e8d1de056fac1f",
             "merge": null,
             "draft": false,
             "in_main": false
@@ -3860,17 +4094,17 @@
           {
             "number": 3977,
             "url": "https://github.com/hw-native-sys/simpler/pull/3977",
-            "state": "OPEN",
-            "head": "357d7a515c9a18d314bed3d178dd8a01af528e9c",
-            "merge": null,
+            "state": "MERGED",
+            "head": "100ee23806c80db4ae239857b042aa8a33be2b1e",
+            "merge": "c3ae7f5b44f807241949898589267a4d51314700",
             "draft": false,
-            "in_main": false
+            "in_main": true
           },
           {
             "number": 3978,
             "url": "https://github.com/hw-native-sys/simpler/pull/3978",
             "state": "OPEN",
-            "head": "7ce1a32b8dde1ed55dfc76dc485da104774c1dad",
+            "head": "e96fbaeb517c072a32d213233ef69660ef65f833",
             "merge": null,
             "draft": false,
             "in_main": false
@@ -3878,8 +4112,107 @@
           {
             "number": 3982,
             "url": "https://github.com/hw-native-sys/simpler/pull/3982",
+            "state": "MERGED",
+            "head": "9842b465f0eda500c224edcb6144356c7b730102",
+            "merge": "665877e5672aa93abfee025b60644b6d34810073",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3987,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3987",
+            "state": "MERGED",
+            "head": "709eaf39f8303614c0ef59cfee455a2b646d23e9",
+            "merge": "f12d6b98795c064ed2ab89bfb20a913602e0b402",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3994,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3994",
+            "state": "MERGED",
+            "head": "d4f5d1b24a4ccb77e23c5543126914193a3f1ae3",
+            "merge": "299cf5a737931660fd5af8b845581ba99eada24f",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4003,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4003",
+            "state": "MERGED",
+            "head": "363eeed918e42de9cdec8741de4775bbe6646fba",
+            "merge": "9d5f416eccaef7bf4d8df14e73335fa74e2e574e",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4006,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4006",
+            "state": "MERGED",
+            "head": "6abce0140841880302768a375263c09a643bfd56",
+            "merge": "cb53ee7866a064c7e76a295a7d0e2b8c439c9da4",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4012,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4012",
+            "state": "MERGED",
+            "head": "1dc9182fbfdcd6e3a6e082fba2a7d95da9092082",
+            "merge": "613327fb293f43ca10c0215bdc34889169e715f8",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4021,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4021",
+            "state": "MERGED",
+            "head": "d619fe18354b61e2ef5673443c08ee7eb3912618",
+            "merge": "40c21892adf5c62a5afd68760b8d5dfe552911ac",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4026,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4026",
             "state": "OPEN",
-            "head": "c1bc2b74f201e8a5d79734f319a72575857a500d",
+            "head": "dba33145f14d41260c4722408a2ba4089d913c62",
+            "merge": null,
+            "draft": false,
+            "in_main": false
+          },
+          {
+            "number": 4028,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4028",
+            "state": "MERGED",
+            "head": "48a0fc2048aec5617178f594a642347fc0e2e590",
+            "merge": "1d8ebabcecc3873bc0412b13ee980a010c279a1d",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4036,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4036",
+            "state": "MERGED",
+            "head": "2c6a8dd73cb9d82e1add84cd0f84e66023b1470d",
+            "merge": "b6443872b8bfe86152e683511b831f204de1e8b4",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4042,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4042",
+            "state": "MERGED",
+            "head": "619252d4745d21fb46ec565bdf452fd64817bdde",
+            "merge": "5591ee08c60022885a5f0950d207a3a6ac27d5e0",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4043,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4043",
+            "state": "OPEN",
+            "head": "b7ffbdc955a6b5243fb0ed0e4b36edbc1aa3bfc7",
             "merge": null,
             "draft": false,
             "in_main": false
@@ -3970,6 +4303,24 @@
             "state": "MERGED",
             "head": "9d54c9936459d8015daab9f2adc87b6a3cf44eb3",
             "merge": "c1a4690048df5dc113d4293cb294e5379b9ffad5",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3994,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3994",
+            "state": "MERGED",
+            "head": "d4f5d1b24a4ccb77e23c5543126914193a3f1ae3",
+            "merge": "299cf5a737931660fd5af8b845581ba99eada24f",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4012,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4012",
+            "state": "MERGED",
+            "head": "1dc9182fbfdcd6e3a6e082fba2a7d95da9092082",
+            "merge": "613327fb293f43ca10c0215bdc34889169e715f8",
             "draft": false,
             "in_main": true
           }
@@ -4724,7 +5075,7 @@
             "number": 3978,
             "url": "https://github.com/hw-native-sys/simpler/pull/3978",
             "state": "OPEN",
-            "head": "7ce1a32b8dde1ed55dfc76dc485da104774c1dad",
+            "head": "e96fbaeb517c072a32d213233ef69660ef65f833",
             "merge": null,
             "draft": false,
             "in_main": false
@@ -4773,9 +5124,9 @@
             "number": 3784,
             "url": "https://github.com/hw-native-sys/simpler/pull/3784",
             "state": "OPEN",
-            "head": "3746ffb8ced775c15bc925acb0570af3eed5284c",
+            "head": "7093c75d51b7dd70f39958bd9fd292b0f65dc000",
             "merge": null,
-            "draft": false,
+            "draft": true,
             "in_main": false
           },
           {
@@ -4784,6 +5135,33 @@
             "state": "MERGED",
             "head": "760f67a027951855efb2ebd5797210306208f608",
             "merge": "d68ce07580985373ef51c536634f4b13046a2049",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4003,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4003",
+            "state": "MERGED",
+            "head": "363eeed918e42de9cdec8741de4775bbe6646fba",
+            "merge": "9d5f416eccaef7bf4d8df14e73335fa74e2e574e",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4028,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4028",
+            "state": "MERGED",
+            "head": "48a0fc2048aec5617178f594a642347fc0e2e590",
+            "merge": "1d8ebabcecc3873bc0412b13ee980a010c279a1d",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4036,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4036",
+            "state": "MERGED",
+            "head": "2c6a8dd73cb9d82e1add84cd0f84e66023b1470d",
+            "merge": "b6443872b8bfe86152e683511b831f204de1e8b4",
             "draft": false,
             "in_main": true
           }
@@ -4853,10 +5231,10 @@
         "number": 3212,
         "title": "[Code Health] 验证 A3 comm_barrier 完成语义与失败后的资源保留",
         "url": "https://github.com/hw-native-sys/simpler/issues/3212",
-        "state": "open",
-        "state_reason": "",
+        "state": "closed",
+        "state_reason": "COMPLETED",
         "body_sha256": "2d9c7dc02f685b4b9b3f98aa7154383f58600c7a21d873fbafdcd10d4a78b4f2",
-        "updated_at": "2026-12-23T08:27:37Z",
+        "updated_at": "2026-12-25T02:41:29Z",
         "category": "C",
         "parent": 2722,
         "prs": []
@@ -4945,11 +5323,11 @@
           {
             "number": 3982,
             "url": "https://github.com/hw-native-sys/simpler/pull/3982",
-            "state": "OPEN",
-            "head": "c1bc2b74f201e8a5d79734f319a72575857a500d",
-            "merge": null,
+            "state": "MERGED",
+            "head": "9842b465f0eda500c224edcb6144356c7b730102",
+            "merge": "665877e5672aa93abfee025b60644b6d34810073",
             "draft": false,
-            "in_main": false
+            "in_main": true
           }
         ]
       },
@@ -5052,6 +5430,15 @@
         "parent": 3181,
         "prs": [
           {
+            "number": 3246,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3246",
+            "state": "MERGED",
+            "head": "dc45da8bdcf1578de017de41d807b837e4c92193",
+            "merge": "b3a898cb6fd10c1412d32722d61fb60becce2df2",
+            "draft": false,
+            "in_main": true
+          },
+          {
             "number": 3482,
             "url": "https://github.com/hw-native-sys/simpler/pull/3482",
             "state": "MERGED",
@@ -5077,6 +5464,15 @@
             "merge": "83c104fd40182fb52e90a6edb94a6e28cc016f3d",
             "draft": false,
             "in_main": true
+          },
+          {
+            "number": 3909,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3909",
+            "state": "MERGED",
+            "head": "6f101c9eac47b0b2974a22353689eaa54c923596",
+            "merge": "f3567063c8e933d28b8f53a97d293e2a1ae0afb1",
+            "draft": false,
+            "in_main": true
           }
         ]
       },
@@ -5084,13 +5480,23 @@
         "number": 3320,
         "title": "[Feature] 新增并验证单 L3 通信域的双机 MoE EP 用例，覆盖 token 分发与结果回传",
         "url": "https://github.com/hw-native-sys/simpler/issues/3320",
-        "state": "open",
-        "state_reason": "",
+        "state": "closed",
+        "state_reason": "COMPLETED",
         "body_sha256": "e9f5a03ed9628e6efc81217b64ca2d3dac3204441799ad76d4738a4f16d6cd86",
-        "updated_at": "2026-11-27T01:37:11Z",
+        "updated_at": "2026-12-25T07:56:04Z",
         "category": "S",
         "parent": 2722,
-        "prs": []
+        "prs": [
+          {
+            "number": 4006,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4006",
+            "state": "MERGED",
+            "head": "6abce0140841880302768a375263c09a643bfd56",
+            "merge": "cb53ee7866a064c7e76a295a7d0e2b8c439c9da4",
+            "draft": false,
+            "in_main": true
+          }
+        ]
       },
       "3325": {
         "number": 3325,
@@ -5300,6 +5706,15 @@
             "merge": "804099e82379dac9bcb1c9f9bbcbc58bc933a08e",
             "draft": false,
             "in_main": true
+          },
+          {
+            "number": 3994,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3994",
+            "state": "MERGED",
+            "head": "d4f5d1b24a4ccb77e23c5543126914193a3f1ae3",
+            "merge": "299cf5a737931660fd5af8b845581ba99eada24f",
+            "draft": false,
+            "in_main": true
           }
         ]
       },
@@ -5356,6 +5771,42 @@
             "state": "MERGED",
             "head": "09489d6fc16911a287eb6ec3b5df0d59d42a8e55",
             "merge": "c7153838b73c2bdebdbadc7424e3ea0c0c87aed6",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3909,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3909",
+            "state": "MERGED",
+            "head": "6f101c9eac47b0b2974a22353689eaa54c923596",
+            "merge": "f3567063c8e933d28b8f53a97d293e2a1ae0afb1",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4009,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4009",
+            "state": "MERGED",
+            "head": "0132682d9b64d2be7fa6c3eac8b20b2c3a63c269",
+            "merge": "538d5f31c70ef23438fe89a7df0b5a70ff0b2c03",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4014,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4014",
+            "state": "MERGED",
+            "head": "93c1f054c261f1d2e4d1d8fa9bc46d5ee6ccdd1d",
+            "merge": "0ce8251fe842e16439785ecb98265f0f367a54da",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4020,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4020",
+            "state": "MERGED",
+            "head": "380d285da5ebad137ff6e5b9edc4a20527d8e9eb",
+            "merge": "9b53938e74136bf1faa790c4ecceb18d29bbedd4",
             "draft": false,
             "in_main": true
           }
@@ -5672,11 +6123,11 @@
           {
             "number": 3896,
             "url": "https://github.com/hw-native-sys/simpler/pull/3896",
-            "state": "OPEN",
-            "head": "c045a417c3a799246e067d7544d3e4153a0d61f3",
-            "merge": null,
+            "state": "MERGED",
+            "head": "39440ccf89aa8e26e269931f6797d6e6e2403ab4",
+            "merge": "907db496fc16b744ebfcca3bf9c5bfa996481e76",
             "draft": false,
-            "in_main": false
+            "in_main": true
           },
           {
             "number": 3897,
@@ -5726,11 +6177,11 @@
           {
             "number": 3958,
             "url": "https://github.com/hw-native-sys/simpler/pull/3958",
-            "state": "OPEN",
-            "head": "f29b4602809eef9b024fdadbfa9d9617c049bfcc",
-            "merge": null,
+            "state": "MERGED",
+            "head": "4a9e30e66ef25b44925e632d9770dec322889901",
+            "merge": "9fdd7050175ab98c8610a45419c19c1869faa53d",
             "draft": false,
-            "in_main": false
+            "in_main": true
           },
           {
             "number": 3960,
@@ -5744,17 +6195,125 @@
           {
             "number": 3969,
             "url": "https://github.com/hw-native-sys/simpler/pull/3969",
+            "state": "MERGED",
+            "head": "f39c09e921e5eceb697b2f5076a8b706f4c4e6f2",
+            "merge": "e9d89443cefa11681cdb334c52f509676149e00e",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3977,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3977",
+            "state": "MERGED",
+            "head": "100ee23806c80db4ae239857b042aa8a33be2b1e",
+            "merge": "c3ae7f5b44f807241949898589267a4d51314700",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3999,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3999",
+            "state": "MERGED",
+            "head": "bc55930eab2550158750c9fc324605a00164af6e",
+            "merge": "f4297c417b3afda8cfd8b2624289655026fdad09",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4000,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4000",
+            "state": "MERGED",
+            "head": "288e71dd8bce5a0ceca80243d2523d65ea5bd985",
+            "merge": "6307c627f4374aa009e2fc0cf9c6b4f43de96fd6",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4005,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4005",
+            "state": "MERGED",
+            "head": "64076b4f2153edd488e3718da0b1bdef2d0850a9",
+            "merge": "8b1b3e2537707a751b3383268fce925d6629b5b8",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4009,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4009",
+            "state": "MERGED",
+            "head": "0132682d9b64d2be7fa6c3eac8b20b2c3a63c269",
+            "merge": "538d5f31c70ef23438fe89a7df0b5a70ff0b2c03",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4012,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4012",
+            "state": "MERGED",
+            "head": "1dc9182fbfdcd6e3a6e082fba2a7d95da9092082",
+            "merge": "613327fb293f43ca10c0215bdc34889169e715f8",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4015,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4015",
+            "state": "MERGED",
+            "head": "100f3c2af54a084aa2bb31d9be8c5832fd3a0ae4",
+            "merge": "6bda31e064f1f81f6825fa4ad7aace92b9f4082f",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4019,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4019",
+            "state": "MERGED",
+            "head": "84b2e46b792c600b92d4be899d1293ac5755b06d",
+            "merge": "c6e56ebccbdd5a3baf8336d40a3676de30cc5894",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4020,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4020",
+            "state": "MERGED",
+            "head": "380d285da5ebad137ff6e5b9edc4a20527d8e9eb",
+            "merge": "9b53938e74136bf1faa790c4ecceb18d29bbedd4",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4021,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4021",
+            "state": "MERGED",
+            "head": "d619fe18354b61e2ef5673443c08ee7eb3912618",
+            "merge": "40c21892adf5c62a5afd68760b8d5dfe552911ac",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4022,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4022",
             "state": "OPEN",
-            "head": "5738bd5cce47c988d924be59e6df9c818ff4ec4f",
+            "head": "f90b14902132a4bc26055e3036ed69e422271e48",
             "merge": null,
             "draft": false,
             "in_main": false
           },
           {
-            "number": 3977,
-            "url": "https://github.com/hw-native-sys/simpler/pull/3977",
+            "number": 4026,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4026",
             "state": "OPEN",
-            "head": "357d7a515c9a18d314bed3d178dd8a01af528e9c",
+            "head": "dba33145f14d41260c4722408a2ba4089d913c62",
+            "merge": null,
+            "draft": false,
+            "in_main": false
+          },
+          {
+            "number": 4045,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4045",
+            "state": "OPEN",
+            "head": "a0f988029ed38934de0fcc0c36a5b659fca83c44",
             "merge": null,
             "draft": false,
             "in_main": false
@@ -5809,10 +6368,10 @@
         "number": 3309,
         "title": "[Feature] 支持通过 PR 评论触发 A3 跨机 CI（Network1）",
         "url": "https://github.com/hw-native-sys/simpler/issues/3309",
-        "state": "open",
-        "state_reason": "",
+        "state": "closed",
+        "state_reason": "NOT_PLANNED",
         "body_sha256": "2a1df75bec7e5d71c8b23e1e7cb8e35dc5fd77050f12fe09f7979fb5ca89d7af",
-        "updated_at": "2026-12-02T03:26:32Z",
+        "updated_at": "2026-12-25T07:27:00Z",
         "category": "A",
         "parent": 2724,
         "prs": []
@@ -5964,11 +6523,11 @@
           {
             "number": 3977,
             "url": "https://github.com/hw-native-sys/simpler/pull/3977",
-            "state": "OPEN",
-            "head": "357d7a515c9a18d314bed3d178dd8a01af528e9c",
-            "merge": null,
+            "state": "MERGED",
+            "head": "100ee23806c80db4ae239857b042aa8a33be2b1e",
+            "merge": "c3ae7f5b44f807241949898589267a4d51314700",
             "draft": false,
-            "in_main": false
+            "in_main": true
           }
         ]
       },
@@ -6098,8 +6657,8 @@
         "url": "https://github.com/hw-native-sys/simpler/issues/3830",
         "state": "open",
         "state_reason": "",
-        "body_sha256": "cd4a791e889c3c6fea93443066f05b9f755f2cd9ef9367d5af4c4f1b295184e4",
-        "updated_at": "2026-12-24T09:10:02Z",
+        "body_sha256": "ae635035058522f9d9880074bad4d10f0c543886595fa3a405a53176dcb68017",
+        "updated_at": "2026-12-25T03:42:37Z",
         "category": "A",
         "parent": 2724,
         "prs": [
@@ -6205,11 +6764,11 @@
           {
             "number": 3958,
             "url": "https://github.com/hw-native-sys/simpler/pull/3958",
-            "state": "OPEN",
-            "head": "f29b4602809eef9b024fdadbfa9d9617c049bfcc",
-            "merge": null,
+            "state": "MERGED",
+            "head": "4a9e30e66ef25b44925e632d9770dec322889901",
+            "merge": "9fdd7050175ab98c8610a45419c19c1869faa53d",
             "draft": false,
-            "in_main": false
+            "in_main": true
           },
           {
             "number": 3960,
@@ -6219,6 +6778,33 @@
             "merge": "1848632ce6a1d04445e0e7c62a354de6ca39e1bd",
             "draft": false,
             "in_main": true
+          },
+          {
+            "number": 4005,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4005",
+            "state": "MERGED",
+            "head": "64076b4f2153edd488e3718da0b1bdef2d0850a9",
+            "merge": "8b1b3e2537707a751b3383268fce925d6629b5b8",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4015,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4015",
+            "state": "MERGED",
+            "head": "100f3c2af54a084aa2bb31d9be8c5832fd3a0ae4",
+            "merge": "6bda31e064f1f81f6825fa4ad7aace92b9f4082f",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4045,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4045",
+            "state": "OPEN",
+            "head": "a0f988029ed38934de0fcc0c36a5b659fca83c44",
+            "merge": null,
+            "draft": false,
+            "in_main": false
           }
         ]
       },
@@ -6442,10 +7028,10 @@
         "number": 3951,
         "title": "[Feature] 全仓切换到 WorkerSpec 声明并移除旧 Worker 入口",
         "url": "https://github.com/hw-native-sys/simpler/issues/3951",
-        "state": "open",
-        "state_reason": "",
-        "body_sha256": "0f27c436a0e4b4ae19e2de412772a79b120d98f9d4547725a2cb1f7767ded938",
-        "updated_at": "2026-12-24T06:31:57Z",
+        "state": "closed",
+        "state_reason": "COMPLETED",
+        "body_sha256": "84faf678542a6b5aecf18c43456ac0f5e3c70326137d06e415350d5757f0b45c",
+        "updated_at": "2026-12-25T08:45:49Z",
         "category": "A",
         "parent": 3830,
         "prs": [
@@ -6457,6 +7043,15 @@
             "merge": null,
             "draft": false,
             "in_main": false
+          },
+          {
+            "number": 4005,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4005",
+            "state": "MERGED",
+            "head": "64076b4f2153edd488e3718da0b1bdef2d0850a9",
+            "merge": "8b1b3e2537707a751b3383268fce925d6629b5b8",
+            "draft": false,
+            "in_main": true
           }
         ]
       },
@@ -6464,10 +7059,10 @@
         "number": 3955,
         "title": "[Code Health] 补齐 Worker 声明树迁移前的执行、注册与清理语义",
         "url": "https://github.com/hw-native-sys/simpler/issues/3955",
-        "state": "open",
-        "state_reason": "",
-        "body_sha256": "0ea16465c32b5880eef1e4f8e75728a0a9699be5d434f6b522a85b7620790565",
-        "updated_at": "2026-12-24T07:42:06Z",
+        "state": "closed",
+        "state_reason": "COMPLETED",
+        "body_sha256": "a152074d1fe0faffbdb09dc29b4f64588097053473b1a9132f3b05dcf1e1850c",
+        "updated_at": "2026-12-26T08:33:41Z",
         "category": "A",
         "parent": 3830,
         "prs": [
@@ -6483,11 +7078,11 @@
           {
             "number": 3958,
             "url": "https://github.com/hw-native-sys/simpler/pull/3958",
-            "state": "OPEN",
-            "head": "f29b4602809eef9b024fdadbfa9d9617c049bfcc",
-            "merge": null,
+            "state": "MERGED",
+            "head": "4a9e30e66ef25b44925e632d9770dec322889901",
+            "merge": "9fdd7050175ab98c8610a45419c19c1869faa53d",
             "draft": false,
-            "in_main": false
+            "in_main": true
           },
           {
             "number": 3960,
@@ -6501,8 +7096,39 @@
           {
             "number": 3969,
             "url": "https://github.com/hw-native-sys/simpler/pull/3969",
+            "state": "MERGED",
+            "head": "f39c09e921e5eceb697b2f5076a8b706f4c4e6f2",
+            "merge": "e9d89443cefa11681cdb334c52f509676149e00e",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4015,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4015",
+            "state": "MERGED",
+            "head": "100f3c2af54a084aa2bb31d9be8c5832fd3a0ae4",
+            "merge": "6bda31e064f1f81f6825fa4ad7aace92b9f4082f",
+            "draft": false,
+            "in_main": true
+          }
+        ]
+      },
+      "4044": {
+        "number": 4044,
+        "title": "[Code Health] 统一 Local Mailbox 与 Direct MPI 的根 Worker 操作权限",
+        "url": "https://github.com/hw-native-sys/simpler/issues/4044",
+        "state": "open",
+        "state_reason": "",
+        "body_sha256": "b9276b0e0c5c5f63fd6ba0b1fc8e24741c32e5dfbebfff8e6d91697ba8090bb1",
+        "updated_at": "2026-12-26T09:11:54Z",
+        "category": "A",
+        "parent": 3830,
+        "prs": [
+          {
+            "number": 4045,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4045",
             "state": "OPEN",
-            "head": "5738bd5cce47c988d924be59e6df9c818ff4ec4f",
+            "head": "a0f988029ed38934de0fcc0c36a5b659fca83c44",
             "merge": null,
             "draft": false,
             "in_main": false
@@ -6604,10 +7230,10 @@
         "number": 3182,
         "title": "[Code Health] 限制常驻 L3 Worker 中已释放 Host Buffer 身份记录的增长",
         "url": "https://github.com/hw-native-sys/simpler/issues/3182",
-        "state": "open",
-        "state_reason": "",
+        "state": "closed",
+        "state_reason": "COMPLETED",
         "body_sha256": "bd057f9f4d3eb52772ba8ecd21aa036fb8c2e7e4043c2db2655e5070a9c8682b",
-        "updated_at": "2026-11-19T09:21:46Z",
+        "updated_at": "2026-12-26T07:43:52Z",
         "category": "B",
         "parent": null,
         "prs": []
@@ -6755,6 +7381,33 @@
             "merge": "fd8cc765b2dad8522ff1dc153a09041fe8606da5",
             "draft": false,
             "in_main": true
+          },
+          {
+            "number": 4003,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4003",
+            "state": "MERGED",
+            "head": "363eeed918e42de9cdec8741de4775bbe6646fba",
+            "merge": "9d5f416eccaef7bf4d8df14e73335fa74e2e574e",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4028,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4028",
+            "state": "MERGED",
+            "head": "48a0fc2048aec5617178f594a642347fc0e2e590",
+            "merge": "1d8ebabcecc3873bc0412b13ee980a010c279a1d",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4036,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4036",
+            "state": "MERGED",
+            "head": "2c6a8dd73cb9d82e1add84cd0f84e66023b1470d",
+            "merge": "b6443872b8bfe86152e683511b831f204de1e8b4",
+            "draft": false,
+            "in_main": true
           }
         ]
       },
@@ -6768,16 +7421,26 @@
         "updated_at": "2026-12-15T02:58:07Z",
         "category": "B",
         "parent": null,
-        "prs": []
+        "prs": [
+          {
+            "number": 3978,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3978",
+            "state": "OPEN",
+            "head": "e96fbaeb517c072a32d213233ef69660ef65f833",
+            "merge": null,
+            "draft": false,
+            "in_main": false
+          }
+        ]
       },
       "3642": {
         "number": 3642,
         "title": "[Bug] L4 simulator teardown leaks 14 POSIX shared memory names after CommDomain release failures",
         "url": "https://github.com/hw-native-sys/simpler/issues/3642",
-        "state": "open",
-        "state_reason": "",
+        "state": "closed",
+        "state_reason": "COMPLETED",
         "body_sha256": "05fd2482c6dc3246e56207e0a335481cfa8e17703dece58fd000af777a100a2b",
-        "updated_at": "2026-12-21T09:32:20Z",
+        "updated_at": "2026-12-25T06:15:11Z",
         "category": "B",
         "parent": null,
         "prs": []
@@ -6801,7 +7464,7 @@
         "state": "open",
         "state_reason": "",
         "body_sha256": "597167655faf67f56bb24c92868d11f6ca0eb9afe9aef4534951db54b3469422",
-        "updated_at": "2026-12-17T11:59:02Z",
+        "updated_at": "2026-12-26T02:29:44Z",
         "category": "C",
         "parent": null,
         "prs": []
@@ -6892,11 +7555,105 @@
           {
             "number": 3977,
             "url": "https://github.com/hw-native-sys/simpler/pull/3977",
+            "state": "MERGED",
+            "head": "100ee23806c80db4ae239857b042aa8a33be2b1e",
+            "merge": "c3ae7f5b44f807241949898589267a4d51314700",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 3999,
+            "url": "https://github.com/hw-native-sys/simpler/pull/3999",
+            "state": "MERGED",
+            "head": "bc55930eab2550158750c9fc324605a00164af6e",
+            "merge": "f4297c417b3afda8cfd8b2624289655026fdad09",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4000,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4000",
+            "state": "MERGED",
+            "head": "288e71dd8bce5a0ceca80243d2523d65ea5bd985",
+            "merge": "6307c627f4374aa009e2fc0cf9c6b4f43de96fd6",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4012,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4012",
+            "state": "MERGED",
+            "head": "1dc9182fbfdcd6e3a6e082fba2a7d95da9092082",
+            "merge": "613327fb293f43ca10c0215bdc34889169e715f8",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4021,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4021",
+            "state": "MERGED",
+            "head": "d619fe18354b61e2ef5673443c08ee7eb3912618",
+            "merge": "40c21892adf5c62a5afd68760b8d5dfe552911ac",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4026,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4026",
             "state": "OPEN",
-            "head": "357d7a515c9a18d314bed3d178dd8a01af528e9c",
+            "head": "dba33145f14d41260c4722408a2ba4089d913c62",
             "merge": null,
             "draft": false,
             "in_main": false
+          },
+          {
+            "number": 4042,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4042",
+            "state": "MERGED",
+            "head": "619252d4745d21fb46ec565bdf452fd64817bdde",
+            "merge": "5591ee08c60022885a5f0950d207a3a6ac27d5e0",
+            "draft": false,
+            "in_main": true
+          }
+        ]
+      },
+      "4011": {
+        "number": 4011,
+        "title": "[Performance] A5 HBG 优化普通与常驻 L3 的 SPMD Group 提交，合并 Tensor 遍历并复用共享参数区",
+        "url": "https://github.com/hw-native-sys/simpler/issues/4011",
+        "state": "open",
+        "state_reason": "",
+        "body_sha256": "fb5ba8e9901c3b8781cd1450bf739abe05b8d0d4e44609fbf9878addac4ea05a",
+        "updated_at": "2026-12-25T08:58:17Z",
+        "category": "A",
+        "parent": null,
+        "prs": [
+          {
+            "number": 4009,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4009",
+            "state": "MERGED",
+            "head": "0132682d9b64d2be7fa6c3eac8b20b2c3a63c269",
+            "merge": "538d5f31c70ef23438fe89a7df0b5a70ff0b2c03",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4020,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4020",
+            "state": "MERGED",
+            "head": "380d285da5ebad137ff6e5b9edc4a20527d8e9eb",
+            "merge": "9b53938e74136bf1faa790c4ecceb18d29bbedd4",
+            "draft": false,
+            "in_main": true
+          },
+          {
+            "number": 4021,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4021",
+            "state": "MERGED",
+            "head": "d619fe18354b61e2ef5673443c08ee7eb3912618",
+            "merge": "40c21892adf5c62a5afd68760b8d5dfe552911ac",
+            "draft": false,
+            "in_main": true
           }
         ]
       }
@@ -6937,6 +7694,14 @@
       {
         "parent": 2721,
         "child": 3338
+      },
+      {
+        "parent": 2721,
+        "child": 3985
+      },
+      {
+        "parent": 2721,
+        "child": 3986
       },
       {
         "parent": 2460,
@@ -7273,10 +8038,14 @@
       {
         "parent": 3830,
         "child": 3955
+      },
+      {
+        "parent": 3830,
+        "child": 4044
       }
     ],
     "native_blocker_observation": {
-      "successful_queries": 115,
+      "successful_queries": 119,
       "relation_count": 0,
       "issue_numbers": [
         824,
@@ -7393,14 +8162,18 @@
         3924,
         3951,
         3955,
-        3975
+        3975,
+        3985,
+        3986,
+        4011,
+        4044
       ],
       "positive_control": {
-        "native_tree_nodes": 94,
-        "native_tree_edges": 93
+        "native_tree_nodes": 97,
+        "native_tree_edges": 96
       },
-      "meaning": "115 项的 blockedBy 查询均成功，未返回阻塞边。同批查询得到 93 条父子归属边。DAG 的箭头来自具名交接约定，父子关系只说明归属。",
-      "observed_at": "2026-12-25T09:43:46+08:00"
+      "meaning": "119 项 blockedBy 查询均成功，未返回阻塞边。同批查询得到 96 条父子归属边。DAG 箭头取自交接约定，父子关系只说明归属。",
+      "observed_at": "2026-12-26T20:08:41+08:00"
     },
     "questions": [
       {
@@ -7438,18 +8211,18 @@
       }
     ],
     "ownership_observation": {
-      "nodes": 94,
-      "edges": 93,
-      "issues_read": 115,
-      "observed_at": "2026-12-25T09:43:46+08:00"
+      "nodes": 97,
+      "edges": 96,
+      "issues_read": 119,
+      "observed_at": "2026-12-26T20:08:41+08:00"
     },
     "observations": {
       "2721": {
         "phase": "partial",
-        "label": "资源与注册已有实现",
-        "current": "子树注册、根程序句柄和远端 Buffer 归属检查已合入。#3701 由 #3809 修复，#3841 隔离父子注册。#3975 仍在统一读写语义。",
-        "next": "根提交、父级定向派发。先验证独立子树跨父 Run 先完成，再验同一子树按序提前入队。两项都需覆盖取消和清理。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "label": "跨父 Run 调度已合入",
+        "current": "#3985、#3986 仍开放。#3999 支持独立子树先交付，#4000 支持同一子树有序双槽，限满足条件的单目标请求。#4009 收回依赖管理。",
+        "next": "用不同子树、同一子树各做显式等待与无依赖对照。验证失败、取消、重新接单和跨轮容量归还。",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -7457,7 +8230,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2721",
             "label": "#2721 · 正文",
             "sha256": "ab89a800d290f9474599f190c45d300477783dd8c8e9241ce1e7a44503fa938a",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -7655,6 +8428,10 @@
             "in_main": true
           },
           {
+            "number": 3926,
+            "title": "Update: execute root Worker programs through registered handles",
+            "state": "MERGED",
+            "updatedAt": "2026-12-24T06:27:44Z",
             "baseRefName": "main",
             "headRefOid": "9c0922efcf1736da3b79b85162dc739faa624e26",
             "isDraft": false,
@@ -7662,14 +8439,14 @@
               "oid": "6155786c751a13a2131a8d9c7ef893398779e924"
             },
             "mergedAt": "2026-12-24T06:27:39Z",
-            "number": 3926,
-            "state": "MERGED",
-            "title": "Update: execute root Worker programs through registered handles",
-            "updatedAt": "2026-12-24T06:27:44Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3926",
             "in_main": true
           },
           {
+            "number": 3960,
+            "title": "Fix: scope Worker registration capacity and validate callbacks",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T01:09:28Z",
             "baseRefName": "main",
             "headRefOid": "59f58088fcbf1c59b663f09aaf48ca5c5d54b5f7",
             "isDraft": false,
@@ -7677,47 +8454,189 @@
               "oid": "1848632ce6a1d04445e0e7c62a354de6ca39e1bd"
             },
             "mergedAt": "2026-12-25T01:09:16Z",
-            "number": 3960,
-            "state": "MERGED",
-            "title": "Fix: scope Worker registration capacity and validate callbacks",
-            "updatedAt": "2026-12-25T01:09:28Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3960",
             "in_main": true
           },
           {
+            "number": 3966,
+            "title": "Add: expose read-only Host tensor views in orchestration",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T08:47:16Z",
             "baseRefName": "main",
-            "headRefOid": "3d59ca747f8386d23240d4008e7ab8e56978e807",
+            "headRefOid": "b4878600525c438b8604a5556f3fb43361048e88",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "91204539bd5ee165f3d6a7021fecdbf772e05c5b"
+            },
+            "mergedAt": "2026-12-26T08:27:39Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3966",
+            "in_main": true
+          },
+          {
+            "number": 3971,
+            "title": "Fix: retire local L3 Host buffers without child history",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T07:43:56Z",
+            "baseRefName": "main",
+            "headRefOid": "1f26b34c3c79b1f32b488a6421221e1f19f0b3f8",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "695d55c9c8fb86becb17360fb666462bf6e06d9a"
+            },
+            "mergedAt": "2026-12-26T07:43:51Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3971",
+            "in_main": true
+          },
+          {
+            "number": 3994,
+            "title": "Update: track retained communication domain use per Run",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T01:18:26Z",
+            "baseRefName": "main",
+            "headRefOid": "d4f5d1b24a4ccb77e23c5543126914193a3f1ae3",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "299cf5a737931660fd5af8b845581ba99eada24f"
+            },
+            "mergedAt": "2026-12-26T01:18:21Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3994",
+            "in_main": true
+          },
+          {
+            "number": 3999,
+            "title": "Fix: dispatch independent L3 subtrees across L4 runs",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T05:58:24Z",
+            "baseRefName": "main",
+            "headRefOid": "bc55930eab2550158750c9fc324605a00164af6e",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "f4297c417b3afda8cfd8b2624289655026fdad09"
+            },
+            "mergedAt": "2026-12-25T05:57:43Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3999",
+            "in_main": true
+          },
+          {
+            "number": 4000,
+            "title": "Fix: queue two L4 requests on the same L3 in FIFO order",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T07:34:55Z",
+            "baseRefName": "main",
+            "headRefOid": "288e71dd8bce5a0ceca80243d2523d65ea5bd985",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "6307c627f4374aa009e2fc0cf9c6b4f43de96fd6"
+            },
+            "mergedAt": "2026-12-25T05:59:32Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4000",
+            "in_main": true
+          },
+          {
+            "number": 4005,
+            "title": "Update: require WorkerSpec for all Worker trees",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T08:45:52Z",
+            "baseRefName": "main",
+            "headRefOid": "64076b4f2153edd488e3718da0b1bdef2d0850a9",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "8b1b3e2537707a751b3383268fce925d6629b5b8"
+            },
+            "mergedAt": "2026-12-25T08:45:48Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4005",
+            "in_main": true
+          },
+          {
+            "number": 4009,
+            "title": "Refactor: let the Scheduler own L3 dependencies and reclamation",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T10:48:48Z",
+            "baseRefName": "main",
+            "headRefOid": "0132682d9b64d2be7fa6c3eac8b20b2c3a63c269",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "538d5f31c70ef23438fe89a7df0b5a70ff0b2c03"
+            },
+            "mergedAt": "2026-12-25T10:48:40Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4009",
+            "in_main": true
+          },
+          {
+            "number": 4019,
+            "title": "Fix: preserve failed L3 writers across scope exit",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T13:57:34Z",
+            "baseRefName": "main",
+            "headRefOid": "84b2e46b792c600b92d4be899d1293ac5755b06d",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "c6e56ebccbdd5a3baf8336d40a3676de30cc5894"
+            },
+            "mergedAt": "2026-12-25T13:57:29Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4019",
+            "in_main": true
+          },
+          {
+            "number": 4024,
+            "title": "Fix: preserve TensorMap dependencies across buffer hash collisions",
+            "state": "OPEN",
+            "updatedAt": "2026-12-26T02:33:50Z",
+            "baseRefName": "main",
+            "headRefOid": "3b00f63ca7e69b61df496d12fe9a08b09bfc8027",
             "isDraft": false,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3966,
-            "state": "OPEN",
-            "title": "Add: expose read-only Host tensor views in orchestration",
-            "updatedAt": "2026-12-24T11:41:00Z",
-            "url": "https://github.com/hw-native-sys/simpler/pull/3966",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4024",
             "in_main": false
           },
           {
+            "number": 4026,
+            "title": "Fix: resolve Group windows by logical Worker ID",
+            "state": "OPEN",
+            "updatedAt": "2026-12-26T01:54:45Z",
             "baseRefName": "main",
-            "headRefOid": "c9ffc6642d9b8524681360d37f46016b029bee8a",
-            "isDraft": true,
+            "headRefOid": "dba33145f14d41260c4722408a2ba4089d913c62",
+            "isDraft": false,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3971,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4026",
+            "in_main": false
+          },
+          {
+            "number": 4030,
+            "title": "Fix: reject forked writes to private Host file mappings",
             "state": "OPEN",
-            "title": "Fix: bound retired Host buffer records in local L3 workers",
-            "updatedAt": "2026-12-24T19:55:51Z",
-            "url": "https://github.com/hw-native-sys/simpler/pull/3971",
+            "updatedAt": "2026-12-26T07:38:27Z",
+            "baseRefName": "main",
+            "headRefOid": "8719e92238a3d02241ee6b0d8e6f6db5b4884a4d",
+            "isDraft": false,
+            "mergeCommit": null,
+            "mergedAt": null,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4030",
+            "in_main": false
+          },
+          {
+            "number": 4045,
+            "title": "Fix: restrict Worker registration and submission to the root",
+            "state": "OPEN",
+            "updatedAt": "2026-12-26T09:17:48Z",
+            "baseRefName": "main",
+            "headRefOid": "a0f988029ed38934de0fcc0c36a5b659fca83c44",
+            "isDraft": false,
+            "mergeCommit": null,
+            "mergedAt": null,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4045",
             "in_main": false
           }
         ]
       },
       "2460": {
         "phase": "partial",
-        "label": "跨进程访问需分路径验证",
-        "current": "逻辑 Worker ID 已可定位资源。#3840 检查远端 Buffer 的 Worker 和会话，#3868 保留导入窗口。#3338 与 #3086 仍开放。",
-        "next": "按实际部署验证映射、传递和释放。错会话、越界、退役后复用必须失败，检查多轮记录是否有界。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "label": "跨进程写入取决于实际映射",
+        "current": "#3840 检查远端 Buffer 归属，#3971 回收本地 Host 记录。#4030 处理私有映射，#4024 处理别名依赖，均在审。",
+        "next": "同一回调分别写共享和私有映射，验证父进程读回、只读拒写及 TensorMap 别名排序。",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -7725,7 +8644,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2460",
             "label": "#2460 · 正文",
             "sha256": "20f03b873343ae6fef97ff184b6db852a421a708fd71dd4a00902dccff3075cc",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -7835,26 +8754,82 @@
             "in_main": true
           },
           {
+            "number": 3971,
+            "title": "Fix: retire local L3 Host buffers without child history",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T07:43:56Z",
             "baseRefName": "main",
-            "headRefOid": "c9ffc6642d9b8524681360d37f46016b029bee8a",
-            "isDraft": true,
+            "headRefOid": "1f26b34c3c79b1f32b488a6421221e1f19f0b3f8",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "695d55c9c8fb86becb17360fb666462bf6e06d9a"
+            },
+            "mergedAt": "2026-12-26T07:43:51Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3971",
+            "in_main": true
+          },
+          {
+            "number": 3994,
+            "title": "Update: track retained communication domain use per Run",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T01:18:26Z",
+            "baseRefName": "main",
+            "headRefOid": "d4f5d1b24a4ccb77e23c5543126914193a3f1ae3",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "299cf5a737931660fd5af8b845581ba99eada24f"
+            },
+            "mergedAt": "2026-12-26T01:18:21Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3994",
+            "in_main": true
+          },
+          {
+            "number": 4024,
+            "title": "Fix: preserve TensorMap dependencies across buffer hash collisions",
+            "state": "OPEN",
+            "updatedAt": "2026-12-26T02:33:50Z",
+            "baseRefName": "main",
+            "headRefOid": "3b00f63ca7e69b61df496d12fe9a08b09bfc8027",
+            "isDraft": false,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3971,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4024",
+            "in_main": false
+          },
+          {
+            "number": 4026,
+            "title": "Fix: resolve Group windows by logical Worker ID",
             "state": "OPEN",
-            "title": "Fix: bound retired Host buffer records in local L3 workers",
-            "updatedAt": "2026-12-24T19:55:51Z",
-            "url": "https://github.com/hw-native-sys/simpler/pull/3971",
+            "updatedAt": "2026-12-26T01:54:45Z",
+            "baseRefName": "main",
+            "headRefOid": "dba33145f14d41260c4722408a2ba4089d913c62",
+            "isDraft": false,
+            "mergeCommit": null,
+            "mergedAt": null,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4026",
+            "in_main": false
+          },
+          {
+            "number": 4030,
+            "title": "Fix: reject forked writes to private Host file mappings",
+            "state": "OPEN",
+            "updatedAt": "2026-12-26T07:38:27Z",
+            "baseRefName": "main",
+            "headRefOid": "8719e92238a3d02241ee6b0d8e6f6db5b4884a4d",
+            "isDraft": false,
+            "mergeCommit": null,
+            "mergedAt": null,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4030",
             "in_main": false
           }
         ]
       },
       "2720": {
         "phase": "partial",
-        "label": "跨层区间与复用分开验收",
-        "current": "#3581 的 A3 TMR Direct MPI Region 已合入。#3767 跨机 L2、#3944 本地 L3–L2 跨轮复用、#2635 队列提案仍开放。",
-        "next": "验证长期区间只分配一次，每轮独立借用，最后一次使用后回收。应用决定如何分槽、发布、同步和背压。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "label": "长期区间仍需验证入队",
+        "current": "#3581 提供 A3 Direct MPI Region。#3994 跟踪域的逐轮使用。#3944 的长期区间和 #3767 的跨机区间仍在审。",
+        "next": "无区间、持有未用、本轮使用、释放后四组同负载。分别看两卡入队、前轮交付、最后一轮归还。应用自行分槽和同步。",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -7862,7 +8837,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2720",
             "label": "#2720 · 正文",
             "sha256": "0ce2382b95356e29bc4d3eb101338a11cfd05ed68b0f57bb09c4598e5aa2be40",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -7910,15 +8885,15 @@
             "in_main": true
           },
           {
+            "number": 3767,
+            "title": "Add: support cross-host L2 Regions over Direct MPI",
+            "state": "OPEN",
+            "updatedAt": "2026-12-25T02:47:28Z",
             "baseRefName": "main",
-            "headRefOid": "aba552858f040ec5e0fcf3a205c2c8067d35d60f",
+            "headRefOid": "ad6adc47efee24d558678e9f93e2e5b022fb0063",
             "isDraft": false,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3767,
-            "state": "OPEN",
-            "title": "Add: support cross-host L2 Regions over Direct MPI",
-            "updatedAt": "2026-12-23T01:33:06Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3767",
             "in_main": false
           },
@@ -7938,17 +8913,32 @@
             "in_main": true
           },
           {
+            "number": 3944,
+            "title": "Add: reuse worker-owned communication across orchestration runs",
+            "state": "OPEN",
+            "updatedAt": "2026-12-25T08:56:52Z",
             "baseRefName": "main",
-            "headRefOid": "e507db10e0b9f56da1abd6736e0e85673bfc27be",
+            "headRefOid": "7e61819355047748982818edc9e8d1de056fac1f",
             "isDraft": false,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3944,
-            "state": "OPEN",
-            "title": "Add: reuse worker-owned communication across orchestration runs",
-            "updatedAt": "2026-12-25T01:12:28Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3944",
             "in_main": false
+          },
+          {
+            "number": 3994,
+            "title": "Update: track retained communication domain use per Run",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T01:18:26Z",
+            "baseRefName": "main",
+            "headRefOid": "d4f5d1b24a4ccb77e23c5543126914193a3f1ae3",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "299cf5a737931660fd5af8b845581ba99eada24f"
+            },
+            "mergedAt": "2026-12-26T01:18:21Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3994",
+            "in_main": true
           }
         ]
       },
@@ -7957,7 +8947,7 @@
         "label": "映射能力待实测",
         "current": "Host 直接访问 GM 与设备读取 Host DDR 方向相反。计数器映射 #3428 和拷贝回退 #3643 已交付。",
         "next": "结合 #2497 和 #3618，以持卡进程及另一 L3 进程分别测 CPU 读写、ACL 拷贝、适用平台的 URMA，标出回退。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -7965,7 +8955,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2496",
             "label": "#2496 · 正文",
             "sha256": "36baae0d0d1a464fe5b14ac1318506d5cfaf774189dac049b55e2e6d6ce1781b",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -8003,10 +8993,10 @@
       },
       "824": {
         "phase": "delivered",
-        "label": "跨轮复用已交付",
-        "current": "#2668 支持复用与释放。#3731 已由 #3750 关闭，覆盖 Direct MPI L3 与 L4 的跨轮构图、拷贝排序和延迟回收。",
-        "next": "保留成员、非成员、失败撤销对照。核查 Worker 持有与单次 Run 持有两种用法，另验设备入队。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "label": "按 Run 借用并延迟回收",
+        "current": "#3731 已关闭。#3750 支持跨轮构图，#3790 支持 Host 映射保活，#3994 跟踪每轮实际引用的域。",
+        "next": "保留取消、失败、非成员与在途释放对照。域的保活不应隐含跨轮数据依赖。",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -8014,7 +9004,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/824",
             "label": "#824 · 正文",
             "sha256": "2aa481c9df92b849e2c55e0b519e5edd1c8bc103d6b23ec4f996a0c9920972dc",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -8107,15 +9097,45 @@
             "updatedAt": "2026-12-21T01:04:53Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3815",
             "in_main": true
+          },
+          {
+            "number": 3994,
+            "title": "Update: track retained communication domain use per Run",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T01:18:26Z",
+            "baseRefName": "main",
+            "headRefOid": "d4f5d1b24a4ccb77e23c5543126914193a3f1ae3",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "299cf5a737931660fd5af8b845581ba99eada24f"
+            },
+            "mergedAt": "2026-12-26T01:18:21Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3994",
+            "in_main": true
+          },
+          {
+            "number": 4012,
+            "title": "Add: queue A5 Direct MPI runs on one retained Fabric domain",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T12:59:58Z",
+            "baseRefName": "main",
+            "headRefOid": "1dc9182fbfdcd6e3a6e082fba2a7d95da9092082",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "613327fb293f43ca10c0215bdc34889169e715f8"
+            },
+            "mergedAt": "2026-12-25T12:59:45Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4012",
+            "in_main": true
           }
         ]
       },
       "2724": {
         "phase": "partial",
-        "label": "统一入口还差迁移与联合回归",
-        "current": "#3830 已完成 9/11 个子项。#3754、#3845 已合入，当前部署用 Local Mailbox 和 Direct MPI。#3739 仍开放，按拆分交付核算。",
-        "next": "先复审 #3958 的启动总时限、失联处理和逐 rank 清理。#3955 联合验证 #3957、#3960 与清理路径后，再按 #3951 统一切换 WorkerSpec。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "label": "统一入口已在主线",
+        "current": "#4005 统一 WorkerSpec 与 WorkerTopology。#3955、#3951 已关闭，#3830 的 12 项只剩 #4044。#4015 已补 Direct MPI 启动失败回滚。",
+        "next": "复核 #4045 的根节点权限。两种后端同验根注册、子节点拒绝直接操作、父编排派发及失败清理，重跑中断的 A5 CI。",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -8123,7 +9143,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2724",
             "label": "#2724 · 正文",
             "sha256": "26f86e18303a39d7dfe8a9be8eaa21c827e4c347053e91692ffae57626460430",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -8619,17 +9639,19 @@
             "in_main": true
           },
           {
-            "baseRefName": "main",
-            "headRefOid": "c045a417c3a799246e067d7544d3e4153a0d61f3",
-            "isDraft": false,
-            "mergeCommit": null,
-            "mergedAt": null,
             "number": 3896,
-            "state": "OPEN",
             "title": "Fix: stabilize Direct MPI, Worker, PMU and A2/A3 sync-start tests",
-            "updatedAt": "2026-12-24T12:23:46Z",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T06:45:58Z",
+            "baseRefName": "main",
+            "headRefOid": "39440ccf89aa8e26e269931f6797d6e6e2403ab4",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "907db496fc16b744ebfcca3bf9c5bfa996481e76"
+            },
+            "mergedAt": "2026-12-25T06:45:53Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3896",
-            "in_main": false
+            "in_main": true
           },
           {
             "baseRefName": "main",
@@ -8662,6 +9684,10 @@
             "in_main": true
           },
           {
+            "number": 3909,
+            "title": "Add: support A5 TMR and HBG communication domains over Direct MPI",
+            "state": "MERGED",
+            "updatedAt": "2026-12-24T11:21:34Z",
             "baseRefName": "main",
             "headRefOid": "6f101c9eac47b0b2974a22353689eaa54c923596",
             "isDraft": false,
@@ -8669,14 +9695,14 @@
               "oid": "f3567063c8e933d28b8f53a97d293e2a1ae0afb1"
             },
             "mergedAt": "2026-12-24T11:21:27Z",
-            "number": 3909,
-            "state": "MERGED",
-            "title": "Add: support A5 TMR and HBG communication domains over Direct MPI",
-            "updatedAt": "2026-12-24T11:21:34Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3909",
             "in_main": true
           },
           {
+            "number": 3926,
+            "title": "Update: execute root Worker programs through registered handles",
+            "state": "MERGED",
+            "updatedAt": "2026-12-24T06:27:44Z",
             "baseRefName": "main",
             "headRefOid": "9c0922efcf1736da3b79b85162dc739faa624e26",
             "isDraft": false,
@@ -8684,14 +9710,14 @@
               "oid": "6155786c751a13a2131a8d9c7ef893398779e924"
             },
             "mergedAt": "2026-12-24T06:27:39Z",
-            "number": 3926,
-            "state": "MERGED",
-            "title": "Update: execute root Worker programs through registered handles",
-            "updatedAt": "2026-12-24T06:27:44Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3926",
             "in_main": true
           },
           {
+            "number": 3957,
+            "title": "Fix: reject multiple local IP addresses in a Worker tree",
+            "state": "MERGED",
+            "updatedAt": "2026-12-24T11:21:45Z",
             "baseRefName": "main",
             "headRefOid": "1e25574e74202c075bc2e77d12865910c0ec1a26",
             "isDraft": false,
@@ -8699,27 +9725,29 @@
               "oid": "4d347410a417d8e0dacced460a9c8fee2e71e6e0"
             },
             "mergedAt": "2026-12-24T11:21:40Z",
-            "number": 3957,
-            "state": "MERGED",
-            "title": "Fix: reject multiple local IP addresses in a Worker tree",
-            "updatedAt": "2026-12-24T11:21:45Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3957",
             "in_main": true
           },
           {
-            "baseRefName": "main",
-            "headRefOid": "f29b4602809eef9b024fdadbfa9d9617c049bfcc",
-            "isDraft": false,
-            "mergeCommit": null,
-            "mergedAt": null,
             "number": 3958,
-            "state": "OPEN",
             "title": "Fix: enforce Worker startup limits and verify MPI rank cleanup",
-            "updatedAt": "2026-12-25T01:31:47Z",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T03:30:07Z",
+            "baseRefName": "main",
+            "headRefOid": "4a9e30e66ef25b44925e632d9770dec322889901",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "9fdd7050175ab98c8610a45419c19c1869faa53d"
+            },
+            "mergedAt": "2026-12-25T03:30:02Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3958",
-            "in_main": false
+            "in_main": true
           },
           {
+            "number": 3960,
+            "title": "Fix: scope Worker registration capacity and validate callbacks",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T01:09:28Z",
             "baseRefName": "main",
             "headRefOid": "59f58088fcbf1c59b663f09aaf48ca5c5d54b5f7",
             "isDraft": false,
@@ -8727,47 +9755,221 @@
               "oid": "1848632ce6a1d04445e0e7c62a354de6ca39e1bd"
             },
             "mergedAt": "2026-12-25T01:09:16Z",
-            "number": 3960,
-            "state": "MERGED",
-            "title": "Fix: scope Worker registration capacity and validate callbacks",
-            "updatedAt": "2026-12-25T01:09:28Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3960",
             "in_main": true
           },
           {
+            "number": 3969,
+            "title": "Fix: validate one IP per host across Worker trees",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T05:54:32Z",
             "baseRefName": "main",
-            "headRefOid": "5738bd5cce47c988d924be59e6df9c818ff4ec4f",
+            "headRefOid": "f39c09e921e5eceb697b2f5076a8b706f4c4e6f2",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "e9d89443cefa11681cdb334c52f509676149e00e"
+            },
+            "mergedAt": "2026-12-25T05:54:26Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3969",
+            "in_main": true
+          },
+          {
+            "number": 3977,
+            "title": "Add: stage A5 Direct MPI tasks on standalone and nested L3 workers",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T01:47:00Z",
+            "baseRefName": "main",
+            "headRefOid": "100ee23806c80db4ae239857b042aa8a33be2b1e",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "c3ae7f5b44f807241949898589267a4d51314700"
+            },
+            "mergedAt": "2026-12-26T01:46:54Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3977",
+            "in_main": true
+          },
+          {
+            "number": 3999,
+            "title": "Fix: dispatch independent L3 subtrees across L4 runs",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T05:58:24Z",
+            "baseRefName": "main",
+            "headRefOid": "bc55930eab2550158750c9fc324605a00164af6e",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "f4297c417b3afda8cfd8b2624289655026fdad09"
+            },
+            "mergedAt": "2026-12-25T05:57:43Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3999",
+            "in_main": true
+          },
+          {
+            "number": 4000,
+            "title": "Fix: queue two L4 requests on the same L3 in FIFO order",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T07:34:55Z",
+            "baseRefName": "main",
+            "headRefOid": "288e71dd8bce5a0ceca80243d2523d65ea5bd985",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "6307c627f4374aa009e2fc0cf9c6b4f43de96fd6"
+            },
+            "mergedAt": "2026-12-25T05:59:32Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4000",
+            "in_main": true
+          },
+          {
+            "number": 4005,
+            "title": "Update: require WorkerSpec for all Worker trees",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T08:45:52Z",
+            "baseRefName": "main",
+            "headRefOid": "64076b4f2153edd488e3718da0b1bdef2d0850a9",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "8b1b3e2537707a751b3383268fce925d6629b5b8"
+            },
+            "mergedAt": "2026-12-25T08:45:48Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4005",
+            "in_main": true
+          },
+          {
+            "number": 4009,
+            "title": "Refactor: let the Scheduler own L3 dependencies and reclamation",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T10:48:48Z",
+            "baseRefName": "main",
+            "headRefOid": "0132682d9b64d2be7fa6c3eac8b20b2c3a63c269",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "538d5f31c70ef23438fe89a7df0b5a70ff0b2c03"
+            },
+            "mergedAt": "2026-12-25T10:48:40Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4009",
+            "in_main": true
+          },
+          {
+            "number": 4012,
+            "title": "Add: queue A5 Direct MPI runs on one retained Fabric domain",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T12:59:58Z",
+            "baseRefName": "main",
+            "headRefOid": "1dc9182fbfdcd6e3a6e082fba2a7d95da9092082",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "613327fb293f43ca10c0215bdc34889169e715f8"
+            },
+            "mergedAt": "2026-12-25T12:59:45Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4012",
+            "in_main": true
+          },
+          {
+            "number": 4015,
+            "title": "Fix: roll back Direct MPI executor startup failures",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T01:27:46Z",
+            "baseRefName": "main",
+            "headRefOid": "100f3c2af54a084aa2bb31d9be8c5832fd3a0ae4",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "6bda31e064f1f81f6825fa4ad7aace92b9f4082f"
+            },
+            "mergedAt": "2026-12-26T01:27:41Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4015",
+            "in_main": true
+          },
+          {
+            "number": 4019,
+            "title": "Fix: preserve failed L3 writers across scope exit",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T13:57:34Z",
+            "baseRefName": "main",
+            "headRefOid": "84b2e46b792c600b92d4be899d1293ac5755b06d",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "c6e56ebccbdd5a3baf8336d40a3676de30cc5894"
+            },
+            "mergedAt": "2026-12-25T13:57:29Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4019",
+            "in_main": true
+          },
+          {
+            "number": 4020,
+            "title": "Update: reuse local SPMD mappings and combine Group argument checks",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T14:34:11Z",
+            "baseRefName": "main",
+            "headRefOid": "380d285da5ebad137ff6e5b9edc4a20527d8e9eb",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "9b53938e74136bf1faa790c4ecceb18d29bbedd4"
+            },
+            "mergedAt": "2026-12-25T14:34:05Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4020",
+            "in_main": true
+          },
+          {
+            "number": 4021,
+            "title": "Refactor: unify L3 group submission with GroupTaskArgs",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T00:48:58Z",
+            "baseRefName": "main",
+            "headRefOid": "d619fe18354b61e2ef5673443c08ee7eb3912618",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "40c21892adf5c62a5afd68760b8d5dfe552911ac"
+            },
+            "mergedAt": "2026-12-26T00:48:51Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4021",
+            "in_main": true
+          },
+          {
+            "number": 4022,
+            "title": "Add: stage large Host arguments for Direct MPI CPU SubWorkers",
+            "state": "OPEN",
+            "updatedAt": "2026-12-26T01:20:54Z",
+            "baseRefName": "main",
+            "headRefOid": "f90b14902132a4bc26055e3036ed69e422271e48",
             "isDraft": false,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3969,
-            "state": "OPEN",
-            "title": "Fix: validate one IP per host across Worker trees",
-            "updatedAt": "2026-12-25T01:40:25Z",
-            "url": "https://github.com/hw-native-sys/simpler/pull/3969",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4022",
             "in_main": false
           },
           {
+            "number": 4026,
+            "title": "Fix: resolve Group windows by logical Worker ID",
+            "state": "OPEN",
+            "updatedAt": "2026-12-26T01:54:45Z",
             "baseRefName": "main",
-            "headRefOid": "357d7a515c9a18d314bed3d178dd8a01af528e9c",
+            "headRefOid": "dba33145f14d41260c4722408a2ba4089d913c62",
             "isDraft": false,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3977,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4026",
+            "in_main": false
+          },
+          {
+            "number": 4045,
+            "title": "Fix: restrict Worker registration and submission to the root",
             "state": "OPEN",
-            "title": "Add: stage A5 Direct MPI tasks on standalone and nested L3 workers",
-            "updatedAt": "2026-12-25T00:34:19Z",
-            "url": "https://github.com/hw-native-sys/simpler/pull/3977",
+            "updatedAt": "2026-12-26T09:17:48Z",
+            "baseRefName": "main",
+            "headRefOid": "a0f988029ed38934de0fcc0c36a5b659fca83c44",
+            "isDraft": false,
+            "mergeCommit": null,
+            "mergedAt": null,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4045",
             "in_main": false
           }
         ]
       },
       "2722": {
         "phase": "partial",
-        "label": "同域入队有实现，跨父请求待验",
-        "current": "A3 独立 L3 的 Direct MPI 已有同域单发和组发路径。#3311、#3315 已关闭。#3982 为 A2/A3 同机 HBG RDMA 在审扩展，#3909 支持 A5 Direct MPI 域。#3085 的 URMA 故障仍开放。",
-        "next": "区分 #3977 一次 L3 调用内的预备与两次父请求的交付。双卡同域双槽分别检查入队、前轮独立返回和取消。并行验证 #3085 原负载及同卡恢复。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "label": "Group 窗口解析尚有缺口",
+        "current": "#4012 支持 A5 Direct MPI 同域排队，#3977 支持单次 L3 内预备。#4021 统一 GroupTaskArgs。#4026 仍需按逻辑 Worker ID 解析窗口。",
+        "next": "先按逆序、非连续成员核对 Group 窗口及生命周期。再接生成的 HOST 验同域两槽、前轮交付和错误传播。#3599 小包与 #3085 超时独立跟踪。",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -8775,7 +9977,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2722",
             "label": "#2722 · 正文",
             "sha256": "b2d8053cbf364c624ea9f85087c0481856510aa26e2778a586b2e8496976dde9",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -8825,15 +10027,15 @@
             "in_main": true
           },
           {
+            "number": 2940,
+            "title": "Fix: diagnose communicator bootstrap generation mismatches",
+            "state": "OPEN",
+            "updatedAt": "2026-12-26T01:25:26Z",
             "baseRefName": "main",
             "headRefOid": "d4eab31bb643b982718b4917edf72a8d63316cd5",
             "isDraft": true,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 2940,
-            "state": "OPEN",
-            "title": "Fix: diagnose communicator bootstrap generation mismatches",
-            "updatedAt": "2026-12-07T01:25:47Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/2940",
             "in_main": false
           },
@@ -8983,6 +10185,19 @@
           },
           {
             "baseRefName": "main",
+            "headRefOid": "218ccd169c23c9067d11eaf11ba00fde5f5aac1b",
+            "isDraft": false,
+            "mergeCommit": null,
+            "mergedAt": null,
+            "number": 3231,
+            "state": "OPEN",
+            "title": "Add: RDMA Host transfer domains for retained device buffers",
+            "updatedAt": "2026-11-25T03:29:45Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3231",
+            "in_main": false
+          },
+          {
+            "baseRefName": "main",
             "headRefOid": "dc45da8bdcf1578de017de41d807b837e4c92193",
             "isDraft": false,
             "mergeCommit": {
@@ -9023,6 +10238,21 @@
             "updatedAt": "2026-12-02T15:03:41Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3419",
             "in_main": false
+          },
+          {
+            "baseRefName": "main",
+            "headRefOid": "b81ff1b65099ec27f6e4faf8da0ff57540c41a51",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "be0b620899f8e646159903ec63b2d1ba7cb65a3e"
+            },
+            "mergedAt": "2026-12-14T11:04:29Z",
+            "number": 3482,
+            "state": "MERGED",
+            "title": "Add: Dispatch directed Host tasks through Direct MPI L4",
+            "updatedAt": "2026-12-14T11:04:29Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3482",
+            "in_main": true
           },
           {
             "baseRefName": "main",
@@ -9125,6 +10355,36 @@
             "title": "CI: skip A5 URMA GETs over 256 MiB on shared runners",
             "updatedAt": "2026-12-15T07:38:18Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3619",
+            "in_main": true
+          },
+          {
+            "baseRefName": "main",
+            "headRefOid": "60b67ac333b03776053e917f6ef5494057432b4c",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "c4d71f78faa5c108a4f9474c4c5f2bbfc4196a7e"
+            },
+            "mergedAt": "2026-12-18T07:37:01Z",
+            "number": 3626,
+            "state": "MERGED",
+            "title": "Support: prefer Fabric V2 for exportable buffers on A2/A3 and A5",
+            "updatedAt": "2026-12-18T07:37:01Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3626",
+            "in_main": true
+          },
+          {
+            "baseRefName": "main",
+            "headRefOid": "5470a746e834b66ab053c19390b68bb31309d441",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "83c104fd40182fb52e90a6edb94a6e28cc016f3d"
+            },
+            "mergedAt": "2026-12-23T02:58:50Z",
+            "number": 3631,
+            "state": "MERGED",
+            "title": "Support: enable Host Build Graph on A5 Direct MPI workers",
+            "updatedAt": "2026-12-23T02:58:55Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3631",
             "in_main": true
           },
           {
@@ -9248,15 +10508,15 @@
             "in_main": true
           },
           {
+            "number": 3767,
+            "title": "Add: support cross-host L2 Regions over Direct MPI",
+            "state": "OPEN",
+            "updatedAt": "2026-12-25T02:47:28Z",
             "baseRefName": "main",
-            "headRefOid": "aba552858f040ec5e0fcf3a205c2c8067d35d60f",
+            "headRefOid": "ad6adc47efee24d558678e9f93e2e5b022fb0063",
             "isDraft": false,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3767,
-            "state": "OPEN",
-            "title": "Add: support cross-host L2 Regions over Direct MPI",
-            "updatedAt": "2026-12-23T01:33:06Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3767",
             "in_main": false
           },
@@ -9291,15 +10551,15 @@
             "in_main": true
           },
           {
+            "number": 3784,
+            "title": "Add: opt in to verified 2 MiB pages for local A5 device buffers",
+            "state": "OPEN",
+            "updatedAt": "2026-12-25T09:44:03Z",
             "baseRefName": "main",
-            "headRefOid": "3746ffb8ced775c15bc925acb0570af3eed5284c",
-            "isDraft": false,
+            "headRefOid": "7093c75d51b7dd70f39958bd9fd292b0f65dc000",
+            "isDraft": true,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3784,
-            "state": "OPEN",
-            "title": "Add: opt in to verified 2 MiB pages for local A5 device buffers",
-            "updatedAt": "2026-12-25T01:26:21Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3784",
             "in_main": false
           },
@@ -9469,17 +10729,19 @@
             "in_main": true
           },
           {
+            "number": 3855,
+            "title": "Fix: unlink simulator Global CommDomain names on chip exit",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T06:18:27Z",
             "baseRefName": "main",
             "headRefOid": "cd978f28f184284451936cec7d6acbbcf6dda404",
             "isDraft": false,
-            "mergeCommit": null,
-            "mergedAt": null,
-            "number": 3855,
-            "state": "OPEN",
-            "title": "Fix: unlink simulator Global CommDomain names on chip exit",
-            "updatedAt": "2026-12-21T12:59:27Z",
+            "mergeCommit": {
+              "oid": "a3799784db708a69056b9e5f321707894f210a3b"
+            },
+            "mergedAt": "2026-12-25T06:15:10Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3855",
-            "in_main": false
+            "in_main": true
           },
           {
             "baseRefName": "main",
@@ -9512,6 +10774,10 @@
             "in_main": true
           },
           {
+            "number": 3909,
+            "title": "Add: support A5 TMR and HBG communication domains over Direct MPI",
+            "state": "MERGED",
+            "updatedAt": "2026-12-24T11:21:34Z",
             "baseRefName": "main",
             "headRefOid": "6f101c9eac47b0b2974a22353689eaa54c923596",
             "isDraft": false,
@@ -9519,10 +10785,6 @@
               "oid": "f3567063c8e933d28b8f53a97d293e2a1ae0afb1"
             },
             "mergedAt": "2026-12-24T11:21:27Z",
-            "number": 3909,
-            "state": "MERGED",
-            "title": "Add: support A5 TMR and HBG communication domains over Direct MPI",
-            "updatedAt": "2026-12-24T11:21:34Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3909",
             "in_main": true
           },
@@ -9540,19 +10802,23 @@
             "in_main": false
           },
           {
+            "number": 3944,
+            "title": "Add: reuse worker-owned communication across orchestration runs",
+            "state": "OPEN",
+            "updatedAt": "2026-12-25T08:56:52Z",
             "baseRefName": "main",
-            "headRefOid": "e507db10e0b9f56da1abd6736e0e85673bfc27be",
+            "headRefOid": "7e61819355047748982818edc9e8d1de056fac1f",
             "isDraft": false,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3944,
-            "state": "OPEN",
-            "title": "Add: reuse worker-owned communication across orchestration runs",
-            "updatedAt": "2026-12-25T01:12:28Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3944",
             "in_main": false
           },
           {
+            "number": 3948,
+            "title": "Update: back off A5 device domain startup polling",
+            "state": "MERGED",
+            "updatedAt": "2026-12-24T11:59:24Z",
             "baseRefName": "main",
             "headRefOid": "760f67a027951855efb2ebd5797210306208f608",
             "isDraft": false,
@@ -9560,14 +10826,14 @@
               "oid": "d68ce07580985373ef51c536634f4b13046a2049"
             },
             "mergedAt": "2026-12-24T11:59:19Z",
-            "number": 3948,
-            "state": "MERGED",
-            "title": "Update: back off A5 device domain startup polling",
-            "updatedAt": "2026-12-24T11:59:24Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3948",
             "in_main": true
           },
           {
+            "number": 3949,
+            "title": "Update: use native PTO-ISA SDMA queues per A5 vector core",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T01:00:44Z",
             "baseRefName": "main",
             "headRefOid": "e159f04b07212cdb39dab5d90707f25f649bb5f1",
             "isDraft": false,
@@ -9575,14 +10841,14 @@
               "oid": "6e9cd6a747c30c6cd55b8ee3c881cd3623a11128"
             },
             "mergedAt": "2026-12-25T00:58:39Z",
-            "number": 3949,
-            "state": "MERGED",
-            "title": "Update: use native PTO-ISA SDMA queues per A5 vector core",
-            "updatedAt": "2026-12-25T01:00:44Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3949",
             "in_main": true
           },
           {
+            "number": 3954,
+            "title": "Update: resolve local SPMD group arguments in L2 workers",
+            "state": "MERGED",
+            "updatedAt": "2026-12-24T10:11:48Z",
             "baseRefName": "main",
             "headRefOid": "fd93d120ee5c0827bca04241c449ee114b518292",
             "isDraft": false,
@@ -9590,14 +10856,14 @@
               "oid": "44d7118a213730f1a3f06c2710883de12ec17ddd"
             },
             "mergedAt": "2026-12-24T10:11:27Z",
-            "number": 3954,
-            "state": "MERGED",
-            "title": "Update: resolve local SPMD group arguments in L2 workers",
-            "updatedAt": "2026-12-24T10:11:48Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3954",
             "in_main": true
           },
           {
+            "number": 3956,
+            "title": "Fix: build A5 CCU with both CANN 9.3 namespaces",
+            "state": "MERGED",
+            "updatedAt": "2026-12-24T09:08:04Z",
             "baseRefName": "main",
             "headRefOid": "a2bbb56197c825a10723acb0d903c735850e9cc3",
             "isDraft": false,
@@ -9605,14 +10871,14 @@
               "oid": "daa2551ee933bce928ec527095234a89017d7495"
             },
             "mergedAt": "2026-12-24T09:07:59Z",
-            "number": 3956,
-            "state": "MERGED",
-            "title": "Fix: build A5 CCU with both CANN 9.3 namespaces",
-            "updatedAt": "2026-12-24T09:08:04Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3956",
             "in_main": true
           },
           {
+            "number": 3976,
+            "title": "Fix: pass the chip argument in the SPMD group completion test",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T00:56:04Z",
             "baseRefName": "main",
             "headRefOid": "2f45ddbfebcc4407958744e31ac27ccfec3b87df",
             "isDraft": false,
@@ -9620,60 +10886,221 @@
               "oid": "c8c26a1d863f3b2fef3a908c219a3954d00813d7"
             },
             "mergedAt": "2026-12-25T00:55:55Z",
-            "number": 3976,
-            "state": "MERGED",
-            "title": "Fix: pass the chip argument in the SPMD group completion test",
-            "updatedAt": "2026-12-25T00:56:04Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3976",
             "in_main": true
           },
           {
-            "baseRefName": "main",
-            "headRefOid": "357d7a515c9a18d314bed3d178dd8a01af528e9c",
-            "isDraft": false,
-            "mergeCommit": null,
-            "mergedAt": null,
             "number": 3977,
-            "state": "OPEN",
             "title": "Add: stage A5 Direct MPI tasks on standalone and nested L3 workers",
-            "updatedAt": "2026-12-25T00:34:19Z",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T01:47:00Z",
+            "baseRefName": "main",
+            "headRefOid": "100ee23806c80db4ae239857b042aa8a33be2b1e",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "c3ae7f5b44f807241949898589267a4d51314700"
+            },
+            "mergedAt": "2026-12-26T01:46:54Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3977",
-            "in_main": false
+            "in_main": true
           },
           {
+            "number": 3978,
+            "title": "Add: back A5 Host URMA windows with existing file ranges",
+            "state": "OPEN",
+            "updatedAt": "2026-12-25T04:29:42Z",
             "baseRefName": "main",
-            "headRefOid": "7ce1a32b8dde1ed55dfc76dc485da104774c1dad",
+            "headRefOid": "e96fbaeb517c072a32d213233ef69660ef65f833",
             "isDraft": false,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3978,
-            "state": "OPEN",
-            "title": "Add: back A5 Host URMA windows with existing file ranges",
-            "updatedAt": "2026-12-25T01:18:30Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3978",
             "in_main": false
           },
           {
+            "number": 3982,
+            "title": "Add: enable same-host L3 Device RDMA for A2/A3 host_build_graph",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T01:45:09Z",
             "baseRefName": "main",
-            "headRefOid": "c1bc2b74f201e8a5d79734f319a72575857a500d",
+            "headRefOid": "9842b465f0eda500c224edcb6144356c7b730102",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "665877e5672aa93abfee025b60644b6d34810073"
+            },
+            "mergedAt": "2026-12-26T01:45:04Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3982",
+            "in_main": true
+          },
+          {
+            "number": 3987,
+            "title": "Support: cover A5 SDMA prefetch and queue admission",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T02:35:30Z",
+            "baseRefName": "main",
+            "headRefOid": "709eaf39f8303614c0ef59cfee455a2b646d23e9",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "f12d6b98795c064ed2ab89bfb20a913602e0b402"
+            },
+            "mergedAt": "2026-12-26T02:35:24Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3987",
+            "in_main": true
+          },
+          {
+            "number": 3994,
+            "title": "Update: track retained communication domain use per Run",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T01:18:26Z",
+            "baseRefName": "main",
+            "headRefOid": "d4f5d1b24a4ccb77e23c5543126914193a3f1ae3",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "299cf5a737931660fd5af8b845581ba99eada24f"
+            },
+            "mergedAt": "2026-12-26T01:18:21Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3994",
+            "in_main": true
+          },
+          {
+            "number": 4003,
+            "title": "Update: reduce inlined SDMA and URMA completion code in user kernels",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T09:11:25Z",
+            "baseRefName": "main",
+            "headRefOid": "363eeed918e42de9cdec8741de4775bbe6646fba",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "9d5f416eccaef7bf4d8df14e73335fa74e2e574e"
+            },
+            "mergedAt": "2026-12-25T09:11:20Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4003",
+            "in_main": true
+          },
+          {
+            "number": 4006,
+            "title": "Add: standalone A5 EP2 decode with only Dispatch and Combine traffic",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T09:43:56Z",
+            "baseRefName": "main",
+            "headRefOid": "6abce0140841880302768a375263c09a643bfd56",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "cb53ee7866a064c7e76a295a7d0e2b8c439c9da4"
+            },
+            "mergedAt": "2026-12-25T09:43:51Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4006",
+            "in_main": true
+          },
+          {
+            "number": 4012,
+            "title": "Add: queue A5 Direct MPI runs on one retained Fabric domain",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T12:59:58Z",
+            "baseRefName": "main",
+            "headRefOid": "1dc9182fbfdcd6e3a6e082fba2a7d95da9092082",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "613327fb293f43ca10c0215bdc34889169e715f8"
+            },
+            "mergedAt": "2026-12-25T12:59:45Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4012",
+            "in_main": true
+          },
+          {
+            "number": 4021,
+            "title": "Refactor: unify L3 group submission with GroupTaskArgs",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T00:48:58Z",
+            "baseRefName": "main",
+            "headRefOid": "d619fe18354b61e2ef5673443c08ee7eb3912618",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "40c21892adf5c62a5afd68760b8d5dfe552911ac"
+            },
+            "mergedAt": "2026-12-26T00:48:51Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4021",
+            "in_main": true
+          },
+          {
+            "number": 4026,
+            "title": "Fix: resolve Group windows by logical Worker ID",
+            "state": "OPEN",
+            "updatedAt": "2026-12-26T01:54:45Z",
+            "baseRefName": "main",
+            "headRefOid": "dba33145f14d41260c4722408a2ba4089d913c62",
             "isDraft": false,
             "mergeCommit": null,
             "mergedAt": null,
-            "number": 3982,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4026",
+            "in_main": false
+          },
+          {
+            "number": 4028,
+            "title": "Update: shrink URMA completion registration in A5 HBG user kernels",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T07:31:41Z",
+            "baseRefName": "main",
+            "headRefOid": "48a0fc2048aec5617178f594a642347fc0e2e590",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "1d8ebabcecc3873bc0412b13ee980a010c279a1d"
+            },
+            "mergedAt": "2026-12-26T07:31:36Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4028",
+            "in_main": true
+          },
+          {
+            "number": 4036,
+            "title": "Update: index A5 HBG deferred completions by block",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T08:58:56Z",
+            "baseRefName": "main",
+            "headRefOid": "2c6a8dd73cb9d82e1add84cd0f84e66023b1470d",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "b6443872b8bfe86152e683511b831f204de1e8b4"
+            },
+            "mergedAt": "2026-12-26T08:58:51Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4036",
+            "in_main": true
+          },
+          {
+            "number": 4042,
+            "title": "Update: remove the A5 start barrier and queue timing D2H",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T11:08:41Z",
+            "baseRefName": "main",
+            "headRefOid": "619252d4745d21fb46ec565bdf452fd64817bdde",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "5591ee08c60022885a5f0950d207a3a6ac27d5e0"
+            },
+            "mergedAt": "2026-12-26T11:08:31Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4042",
+            "in_main": true
+          },
+          {
+            "number": 4043,
+            "title": "Sim: support cross-domain URMA reads and writes on WSE",
             "state": "OPEN",
-            "title": "Add: enable same-host L3 Device RDMA for A2/A3 host_build_graph",
-            "updatedAt": "2026-12-25T01:50:47Z",
-            "url": "https://github.com/hw-native-sys/simpler/pull/3982",
+            "updatedAt": "2026-12-26T09:05:44Z",
+            "baseRefName": "main",
+            "headRefOid": "b7ffbdc955a6b5243fb0ed0e4b36edbc1aa3bfc7",
+            "isDraft": false,
+            "mergeCommit": null,
+            "mergedAt": null,
+            "url": "https://github.com/hw-native-sys/simpler/pull/4043",
             "in_main": false
           }
         ]
       },
       "2723": {
         "phase": "partial",
-        "label": "请求与停止已有样例",
-        "current": "#3872 覆盖 A3 Direct MPI 的 TMR 区间与握手。#3849 是常驻 L3 的组反馈。单次 L2 Run 持续服务仍需整体验收。",
-        "next": "同一次 L2 Run 连续消费多轮请求，检查完成关联、满队列背压、停止接纳、故障排空和资源回落。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "label": "常驻 L2 需运行中持续供给",
+        "current": "#3872、#3909 提供区间通信样例，#3849 覆盖常驻 L3。预填请求仅证明预置数据可消费。",
+        "next": "在同一次 L2 Run 启动后追加请求，持续回收槽位。逐轮校验完成、满队列背压、STOP、异常排空和退出。",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -9681,7 +11108,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2723",
             "label": "#2723 · 正文",
             "sha256": "257a3458d371218ce3e1fbdb1d6c6c256cf46461c77eef301ff9b5f2c0d4e448",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -9729,6 +11156,10 @@
             "in_main": true
           },
           {
+            "number": 3849,
+            "title": "Add: support Group feedback and automatic ordering in resident L3",
+            "state": "MERGED",
+            "updatedAt": "2026-12-24T14:58:20Z",
             "baseRefName": "main",
             "headRefOid": "1d8a2f81dd8cbf1cf04bf4e7fdb8142ca4167507",
             "isDraft": false,
@@ -9736,10 +11167,6 @@
               "oid": "19ff9eaa34695b27110cb45ea043ff49aa206fb5"
             },
             "mergedAt": "2026-12-24T14:58:02Z",
-            "number": 3849,
-            "state": "MERGED",
-            "title": "Add: support Group feedback and automatic ordering in resident L3",
-            "updatedAt": "2026-12-24T14:58:20Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3849",
             "in_main": true
           },
@@ -9757,6 +11184,66 @@
             "updatedAt": "2026-12-22T06:35:52Z",
             "url": "https://github.com/hw-native-sys/simpler/pull/3872",
             "in_main": true
+          },
+          {
+            "number": 3909,
+            "title": "Add: support A5 TMR and HBG communication domains over Direct MPI",
+            "state": "MERGED",
+            "updatedAt": "2026-12-24T11:21:34Z",
+            "baseRefName": "main",
+            "headRefOid": "6f101c9eac47b0b2974a22353689eaa54c923596",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "f3567063c8e933d28b8f53a97d293e2a1ae0afb1"
+            },
+            "mergedAt": "2026-12-24T11:21:27Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/3909",
+            "in_main": true
+          },
+          {
+            "number": 4009,
+            "title": "Refactor: let the Scheduler own L3 dependencies and reclamation",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T10:48:48Z",
+            "baseRefName": "main",
+            "headRefOid": "0132682d9b64d2be7fa6c3eac8b20b2c3a63c269",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "538d5f31c70ef23438fe89a7df0b5a70ff0b2c03"
+            },
+            "mergedAt": "2026-12-25T10:48:40Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4009",
+            "in_main": true
+          },
+          {
+            "number": 4014,
+            "title": "Fix: verify retained caller buffers after fatal A5 resident faults",
+            "state": "MERGED",
+            "updatedAt": "2026-12-26T03:38:29Z",
+            "baseRefName": "main",
+            "headRefOid": "93c1f054c261f1d2e4d1d8fa9bc46d5ee6ccdd1d",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "0ce8251fe842e16439785ecb98265f0f367a54da"
+            },
+            "mergedAt": "2026-12-26T03:38:23Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4014",
+            "in_main": true
+          },
+          {
+            "number": 4020,
+            "title": "Update: reuse local SPMD mappings and combine Group argument checks",
+            "state": "MERGED",
+            "updatedAt": "2026-12-25T14:34:11Z",
+            "baseRefName": "main",
+            "headRefOid": "380d285da5ebad137ff6e5b9edc4a20527d8e9eb",
+            "isDraft": false,
+            "mergeCommit": {
+              "oid": "9b53938e74136bf1faa790c4ecceb18d29bbedd4"
+            },
+            "mergedAt": "2026-12-25T14:34:05Z",
+            "url": "https://github.com/hw-native-sys/simpler/pull/4020",
+            "in_main": true
           }
         ]
       },
@@ -9765,7 +11252,7 @@
         "label": "本地 MAP 已交付",
         "current": "A5 #2714 与 A3 #2818 实现直接 L2 按调用映射 Host Buffer。",
         "next": "保持映射和拷贝对照，检查调用结束及取消后解除映射。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -9773,7 +11260,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2730",
             "label": "#2730 · 正文",
             "sha256": "3a15b0586dd0b7f3b7e9083d32f885dd816361f649e7ad45cf7cebc7cc080bcc",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -9814,7 +11301,7 @@
         "label": "共享整表已交付",
         "current": "A5 #2893 与 A3 #2820 允许 L3 多个子 Worker 导入同一份 Host 数据。",
         "next": "覆盖多子节点、异常撤销和并发写排序。与分片域的远端读取分开计证。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -9822,7 +11309,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2731",
             "label": "#2731 · 正文",
             "sha256": "55c2b7d5135f2dde83f5cfbe7460935223bee851d9162453616931bf9388e678",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -9863,7 +11350,7 @@
         "label": "四项运行时能力已结项",
         "current": "A3、A5 的直接 MAP、多 L2 整表 MAP、分片域和首次初始化均已结项。",
         "next": "应用侧单验重叠收益。A5 PCIe 的 Host 源 URMA 缺口由 #3051 跟踪。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -9871,7 +11358,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2657",
             "label": "#2657 · 正文",
             "sha256": "da697f7e7eb3d21d1830ea99717ee5d9d19333b596c1653266d24fc5f55b920d",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -9987,7 +11474,7 @@
         "label": "分片域已交付",
         "current": "各 L2 独立持有 Host 窗口。本地 MTE，跨 rank 由 A5 URMA 或具备对应注册能力的 A3 SDMA 读取。",
         "next": "区分不同链路与设备能力。#3051 核对 PCIe 注册后读取、完成与回收。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -9995,7 +11482,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2922",
             "label": "#2922 · 正文",
             "sha256": "9780680c30381e576722c7458998b4beca2fd5aa6b4c555c21e43ac5ca413f85",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -10051,7 +11538,7 @@
         "label": "首次初始化已交付",
         "current": "A5 #2939 和 A3 #2928 覆盖首次建域初始化，复用时不重复初始化。",
         "next": "保留初始化出错回收与重新创建的对照。应用负责分片与加载策略。",
-        "observed_at": "2026-12-25T09:54:33+08:00",
+        "observed_at": "2026-12-26T20:08:41+08:00",
         "actor": "对应 Issue 负责人和评审人",
         "trigger": "候选版本、失败复现或场景验收有新证据",
         "evidence": [
@@ -10059,7 +11546,7 @@
             "url": "https://github.com/hw-native-sys/simpler/issues/2938",
             "label": "#2938 · 正文",
             "sha256": "26a1a5c09e76d04c94a56c55d0b201a237b7450a91f5c1d30856f2291cf2a8c7",
-            "observed_at": "2026-12-25T09:43:46+08:00"
+            "observed_at": "2026-12-26T20:08:41+08:00"
           }
         ],
         "prs": [
@@ -10101,44 +11588,44 @@
         "issue": "2721",
         "priority": "方向 1 · 公共基础",
         "title": "公共基础",
-        "why": "子树注册、根程序句柄和远端 Buffer 归属检查已合入。#3701 由 #3809 修复，#3841 隔离父子注册。#3975 仍在统一读写语义。",
-        "action": "根提交、父级定向派发。先验证独立子树跨父 Run 先完成，再验同一子树按序提前入队。两项都需覆盖取消和清理。",
+        "why": "#3985、#3986 仍开放。#3999 支持独立子树先交付，#4000 支持同一子树有序双槽，限满足条件的单目标请求。#4009 收回依赖管理。",
+        "action": "用不同子树、同一子树各做显式等待与无依赖对照。验证失败、取消、重新接单和跨轮容量归还。",
         "view": "l3"
       },
       {
         "issue": "2722",
         "priority": "方向 2 · 通信与后端",
         "title": "通信与后端",
-        "why": "A3 独立 L3 的 Direct MPI 已有同域单发和组发路径。#3311、#3315 已关闭。#3982 为 A2/A3 同机 HBG RDMA 在审扩展，#3909 支持 A5 Direct MPI 域。#3085 的 URMA 故障仍开放。",
-        "action": "区分 #3977 一次 L3 调用内的预备与两次父请求的交付。双卡同域双槽分别检查入队、前轮独立返回和取消。并行验证 #3085 原负载及同卡恢复。",
+        "why": "#4012 支持 A5 Direct MPI 同域排队，#3977 支持单次 L3 内预备。#4021 统一 GroupTaskArgs。#4026 仍需按逻辑 Worker ID 解析窗口。",
+        "action": "先按逆序、非连续成员核对 Group 窗口及生命周期。再接生成的 HOST 验同域两槽、前轮交付和错误传播。#3599 小包与 #3085 超时独立跟踪。",
         "view": "l3"
       },
       {
         "issue": "2723",
         "priority": "方向 3 · L2 常驻执行",
         "title": "L2 常驻执行",
-        "why": "#3872 覆盖 A3 Direct MPI 的 TMR 区间与握手。#3849 是常驻 L3 的组反馈。单次 L2 Run 持续服务仍需整体验收。",
-        "action": "同一次 L2 Run 连续消费多轮请求，检查完成关联、满队列背压、停止接纳、故障排空和资源回落。",
+        "why": "#3872、#3909 提供区间通信样例，#3849 覆盖常驻 L3。预填请求仅证明预置数据可消费。",
+        "action": "在同一次 L2 Run 启动后追加请求，持续回收槽位。逐轮校验完成、满队列背压、STOP、异常排空和退出。",
         "view": "l3"
       },
       {
         "issue": "2724",
         "priority": "方向 4 · 多级多机部署",
         "title": "多级多机部署",
-        "why": "#3830 已完成 9/11 个子项。#3754、#3845 已合入，当前部署用 Local Mailbox 和 Direct MPI。#3739 仍开放，按拆分交付核算。",
-        "action": "先复审 #3958 的启动总时限、失联处理和逐 rank 清理。#3955 联合验证 #3957、#3960 与清理路径后，再按 #3951 统一切换 WorkerSpec。",
+        "why": "#4005 统一 WorkerSpec 与 WorkerTopology。#3955、#3951 已关闭，#3830 的 12 项只剩 #4044。#4015 已补 Direct MPI 启动失败回滚。",
+        "action": "复核 #4045 的根节点权限。两种后端同验根注册、子节点拒绝直接操作、父编排派发及失败清理，重跑中断的 A5 CI。",
         "view": "l3"
       }
     ],
     "snapshot": {
-      "main": "afb44fdd4b06223bfc2fd798c8602bec2160339e",
-      "observed_at": "2026-12-25T09:54:33+08:00",
-      "issues_read": 115,
-      "main_prs_read": 122,
-      "main_merged_verified": 97,
+      "main": "e95178320adfea729502edb403a7398a2b34f09b",
+      "observed_at": "2026-12-26T20:08:41+08:00",
+      "issues_read": 119,
+      "main_prs_read": 145,
+      "main_merged_verified": 122,
       "scope": "Worker L3+ 四方向：#2721 公共基础、#2722 通信与后端、#2723 L2 常驻执行、#2724 多级多机部署。仅跟踪四方向子项及必要外部能力；应用模型与通用 Kernel/capture 不进入当前进展。",
-      "limits": "北京时间 09:43 核对 94 个树内节点和 21 个外部对照，09:54 复查 main 与开放列表。PR 仅计目标为 main 的关联项，已合入逐项检查祖先。父级调度沿用同版单机模拟，实机按原报告日期阅读。",
-      "source_conflict": "#2716 正文列出 29 开放、24 关闭。四方向的 53 个直属子项实际有 28 开放、25 关闭，#3311 已关闭。#3065 现单列为树外对照。"
+      "limits": "12 月 26 日核对 97 个树内节点、22 个外部事项及关联 main PR。逐项检查合入祖先。实机结果按各自版本标注，源码、模拟与实机证据分列。",
+      "source_conflict": "#2716 正文列出 29 开放、24 关闭。四个方向的直属子项按实际父链共 55 项，27 开放、28 关闭。"
     },
     "incremental_update": {
       "observed_at": "2026-11-13T11:50:34.868716+00:00",
@@ -10155,6 +11642,6 @@
       2723,
       2724
     ],
-    "scope_updated_on": "2026-12-25"
+    "scope_updated_on": "2026-12-26"
   }
 }

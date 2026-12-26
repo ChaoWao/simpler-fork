@@ -1,5 +1,5 @@
 {
-  "published": "2026-12-25",
+  "published": "2026-12-26",
   "branch_base": "3e0e9f2e17ffc9fdba1023d0f26d4ceda4e09092",
   "source_baseline": "937c57efc71ad01a01c3a72072df075d2a5dd24f",
   "architecture_baseline": "63ffeb8a8bd9b6527912fee87f6a8defdf82d5e0",
@@ -90,8 +90,8 @@
     },
     {
       "path": "roadmap.html",
-      "source_sha256": "22d34471611c42b9b67fd031e3433a3ada47ef67208af9991ce075ad14959cdb",
-      "published_sha256": "6dd8dc240f1fdfa43daea46923100320be1fe2e37425b640d72333315f9c3b58"
+      "source_sha256": "60101e7e67a4aa0404f008f09a08e2ec22439205064931d1346115d59c6b3e33",
+      "published_sha256": "b58515112463f693351b0f82491e598b457aff16081ac8ce25841132120b91b0"
     },
     {
       "path": "track-boundaries.md",
@@ -100,8 +100,8 @@
     },
     {
       "path": "work-items.md",
-      "source_sha256": "40a4c00a8b28722bf438cf1e849eda4b4db448ce7255ceb1f6c97d5ff1a8f11d",
-      "published_sha256": "9a6a54a4d6bd127100f55befa30468174856568513e8116eb97a59c13f28f177"
+      "source_sha256": "7824fb845c3e5e33c98c91a625fdaefc93efbdab8cff792fed57d53cadad3d1c",
+      "published_sha256": "e51cf58f7bf2ec314ddcbddcf65744058f4b22d4abcccfedf056b1d1d96bc74c"
     },
     {
       "path": "worker-memory-model.md",
@@ -175,8 +175,8 @@
     },
     {
       "path": "goal-sources.json",
-      "source_sha256": "04e2bc5eb7be4638e1d5c4f3398c23fe272e0dfca77e07bc0e3de80981723132",
-      "published_sha256": "c78f03d054f80474d61484a65b32fbbfaf9da01756006db5f4338a4547584f94",
+      "source_sha256": "689dd96dcf2a09af78829569545363e68ec6d81d1e14619a8adf1a251a4ae76a",
+      "published_sha256": "e28f06bc009cbccb4f351bd23bb190a1b0d632897570b1a96c26a0b9b5039491",
       "export_scope": "Snapshot of published design references and ownership. Local research notes remain outside the export."
     },
     {
@@ -344,8 +344,8 @@
       "tree_observed_at": "2026-12-16T14:56:00+08:00",
       "open_issue_observed_at": "2026-12-16T14:56:00+08:00",
       "export_scope": "保留 GitHub 归属及讨论建议。内部任务索引仅限本地。",
-      "source_sha256": "0ff94646a83eb4463dbcb4ef32df214cfc94a57ed27a0a0023c5f41b36f3e7af",
-      "published_sha256": "566f769978797f55efc139c6f29bcb51dacde78edeee20bd06267275752d264d",
+      "source_sha256": "7b0cd7ea60d61dbc87771cffeb4bf4a7569575a6bb822af365b9099ec9ea9c04",
+      "published_sha256": "d3e2aebc300aea6900a6e7ae175eefc05aa9d530cbb92cc3ac1e797f860239d4",
       "revision_date": "2026-12-17",
       "copy_baseline": "96a7e26f4cb78c8c7b199b4aa6369119e59a3b9e",
       "hardware_retested": false,
@@ -443,26 +443,26 @@
   "qwen_handoff_observed_on": "2026-11-05",
   "ds_handoff_observed_on": "2026-11-05",
   "ex_handoff_observed_on": "2026-11-05",
-  "dependency_graph_observed_at": "2026-12-25T09:54:33+08:00",
+  "dependency_graph_observed_at": "2026-12-26T20:08:41+08:00",
   "pr_2714_review_head": "d9ee29e55a904931a62b9b41a81690ffa57dba8b",
   "pr_2714_review_date": "2026-11-10",
-  "roadmap_main": "afb44fdd4b06223bfc2fd798c8602bec2160339e",
+  "roadmap_main": "e95178320adfea729502edb403a7398a2b34f09b",
   "doc_checks": {
     "passed": 16,
     "total": 16,
-    "observed_on": "2026-12-25",
+    "observed_on": "2026-12-26",
     "open_inventory": {
       "queried": 330,
       "registered": 330,
       "missing": 0,
-      "issues": 200,
-      "main_prs": 130
+      "issues": 202,
+      "main_prs": 128
     },
     "merged_inventory": {
       "status": "verified",
       "base": "01bf24bfa8a997c89210258c5954c4105843d783",
-      "commits": 868,
-      "registered": 861,
+      "commits": 922,
+      "registered": 915,
       "rebase_intermediate_commits": 7
     }
   },
