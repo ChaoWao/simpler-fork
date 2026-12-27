@@ -90,8 +90,8 @@
     },
     {
       "path": "roadmap.html",
-      "source_sha256": "515212cd8a66fdd45de3dd49dbb74437e4606dacd91be5242619d1baa3c9a348",
-      "published_sha256": "99bba86d7b43f18db03e631d1a4e0b74b15640c71adddc296067511fe455c444"
+      "source_sha256": "90594e9658bb376e39544d14867e6ff1208c18e71ae8f62db63c1a9e33e7e944",
+      "published_sha256": "0087146bb2fff732d21c267db2dcaf4f8b9eac009f599d0dbba3007eb002db9b"
     },
     {
       "path": "track-boundaries.md",
@@ -175,8 +175,8 @@
     },
     {
       "path": "goal-sources.json",
-      "source_sha256": "245118ad81eb107a0258d4e4d08b83ba98f2e2975078ec55fb72c839af3835c3",
-      "published_sha256": "9b9e94d1a8f6c51b0b49a37a877f53e68b10e940d44c4f0f9defe45a70f2da21",
+      "source_sha256": "e8efdedf424c7ebdb7d01a42c84d27b4feb83da23d2830a89bc8abe4e0cf223d",
+      "published_sha256": "190791519e3408f78f4204025a42a197c0b361c0002faaef3ac85291e847f71f",
       "export_scope": "Snapshot of published design references and ownership. Local research notes remain outside the export."
     },
     {

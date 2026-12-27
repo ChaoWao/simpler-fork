@@ -2,7 +2,7 @@
 
 [父 Worker 如何并行调度多个 L3](review/parent-worker-dispatch.md) · 2026-12-25，main `afb44fdd4`。单机模拟对照独立子树的结果交付与同一个 Decode 的连续两轮调用。
 
-[通信路线图与 DAG](roadmap.html) · 2026-12-27。先核对 [#3623](https://github.com/hw-native-sys/simpler/issues/3623) 的已有 KV 交接。[PyPTO #4109](https://github.com/hw-native-sys/pypto/pull/4109) 已合入，固定的运行时仍需同步 [#4048](https://github.com/hw-native-sys/simpler/pull/4048)、[#4050](https://github.com/hw-native-sys/simpler/pull/4050)。并行核查完成故障、跨轮事件隔离与根操作权限。
+[通信路线图与 DAG](roadmap.html) · 2026-12-27。先定位 [#3085](https://github.com/hw-native-sys/simpler/issues/3085) 的四卡交换超时，分开验证重建域后的大包 PUT。按 [#3351](https://github.com/hw-native-sys/simpler/issues/3351) 统一提交和完成语义，核对 [#3939](https://github.com/hw-native-sys/simpler/pull/3939) 的容量管理与错误处理。
 
 [父级派发与资源管理](communication-architecture.zh.html#worker-dispatch) · [两个验收场景](managing-complexity.zh.html#dispatch-review) · [任务归属](review/issue-map-2716.zh.html#dispatch-owners)。[跨层传参](communication-architecture.zh.html#worker-references)区分数据视图、域和内核。此前复现的 [#3701](https://github.com/hw-native-sys/simpler/issues/3701) 已由 [#3809](https://github.com/hw-native-sys/simpler/pull/3809) 修复，见[注册与注销](communication-architecture.zh.html#registration-check)。
 
